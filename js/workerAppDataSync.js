@@ -30,6 +30,7 @@ import {
     flushPendingFirebaseAppStateEntries
 } from "./firebaseAppState.js";
 import { getActiveWorkspace } from "./workspaces.js";
+import { requireConfirmedStateSave } from "./firebaseStateConfirmation.js";
 import { getJSON } from "./persistence.js";
 import {
     getProfiles,
@@ -2917,13 +2918,19 @@ async function publishHotNow() {
     if (!dirtyNames.size) return;
 
     const requestWorkspace = currentWorkspace();
+    const requestGeneration = syncGeneration;
 
     try {
         if (needsLocalStateFlush) {
-            await flushWorkerAppProjectionState([...dirtyNames], extraStateKeys);
+            requireConfirmedStateSave(
+                await flushWorkerAppProjectionState([...dirtyNames], extraStateKeys)
+            );
         }
 
+        if (requestGeneration !== syncGeneration) return;
+
         const { db, firestoreModule } = await getFirebaseServices();
+        if (requestGeneration !== syncGeneration) return;
         const requestRef = firestoreModule.doc(
             firestoreModule.collection(
                 db,
@@ -2945,6 +2952,7 @@ async function publishHotNow() {
             linkedCount: getWorkerAppLinkList().length
         });
     } catch (error) {
+        if (requestGeneration !== syncGeneration) return;
         dirtyNames.forEach(name => dirtyProfileNames.add(name));
         hotPublishRequested = true;
         hotPublishNeedsLocalStateFlush =
@@ -2954,6 +2962,11 @@ async function publishHotNow() {
             "No se pudo solicitar la proyeccion del worker-app.",
             error
         );
+        // Guardar los pendientes sin timer los dejaba esperando otra edicion
+        // del supervisor. Una caida transitoria debe reintentarse por si sola.
+        if (error?.reason !== "rejected-entries") {
+            scheduleHotPublish(HOT_PUBLISH_DELAY_MS);
+        }
     }
 
     // El directorio de mensajes y los candidatos de cambio de turno se publican

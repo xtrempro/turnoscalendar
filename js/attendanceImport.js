@@ -292,6 +292,12 @@ export function mergeAttendanceMarks(marks) {
 
     if (added) {
         saveAttendanceMarks(store);
+    }
+
+    // Cada carga valida confirma un corte nuevo, aunque solo traiga marcas
+    // repetidas. Tambien vuelve a pedir la proyeccion: un intento anterior
+    // pudo quedar solo en este equipo o no haber llegado a la PWA.
+    if (fileRuts.size) {
         // La hora de la carga, no la del ultimo marcaje: es hasta donde se
         // puede decir que falto una marca.
         setJSON(IMPORTED_AT_KEY, new Date().toISOString());

@@ -318,6 +318,7 @@ import {
     signOutFirebase
 } from "./firebaseClient.js";
 import { getActiveWorkspace } from "./workspaces.js";
+import { requireConfirmedStateSave } from "./firebaseStateConfirmation.js";
 import {
     flushPendingFirebaseAppStateEntries,
     hydrateDeferredStateModule,
@@ -5634,12 +5635,23 @@ function bindAttendanceImport() {
         show(`Leyendo ${file.name}...`, "info");
 
         try {
+            if (!canEditMenu("clockmarks")) {
+                throw new Error("No tienes permiso para cargar las marcaciones de esta unidad.");
+            }
+
             const result = await importAttendanceFile(file);
+
+            show("Confirmando el guardado de las marcaciones...", "info");
+            requireConfirmedStateSave(await flushPendingFirebaseAppStateEntries({
+                keys: ATTENDANCE_STATE_KEYS,
+                reason: "attendance-import"
+            }));
 
             refreshAll();
 
             if (enVentana) {
                 const lineas = [
+                    "Guardado confirmado en el servidor.",
                     result.added
                         ? `Se agregaron ${result.added} marca(s) nueva(s).`
                         : "El archivo no trae marcas nuevas.",
@@ -5666,6 +5678,7 @@ function bindAttendanceImport() {
             }
 
             const partes = [
+                "Guardado en el servidor",
                 `${result.added} marca(s) nueva(s)`,
                 result.duplicated
                     ? `${result.duplicated} ya estaban`
