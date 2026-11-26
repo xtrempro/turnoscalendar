@@ -52,6 +52,82 @@ function storage() {
     return globalThis.localStorage || null;
 }
 
+// Copias de pantalla: se rehacen solas, nunca son el unico lugar de un dato.
+const REGENERABLE_KEY_PREFIX = "proturnos_ui_cache_";
+export const STORAGE_FULL_EVENT = "proturnos:storageFull";
+
+function isQuotaError(error) {
+    return Boolean(error) && (
+        error.name === "QuotaExceededError" ||
+        error.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+        error.code === 22 ||
+        error.code === 1014
+    );
+}
+
+// Borra las copias de pantalla, salvo `keepKey`. Va directo al almacen y sin
+// avisos: son claves locales (isInternalKey) que no viajan a la nube, y las
+// copias en memoria de cada pantalla siguen sirviendo hasta que se rehagan.
+function freeRegenerableSpace(store, keepKey = "") {
+    const keys = [];
+
+    for (let index = 0; index < store.length; index++) {
+        const key = store.key(index);
+        if (key && key !== keepKey && key.startsWith(REGENERABLE_KEY_PREFIX)) {
+            keys.push(key);
+        }
+    }
+
+    keys.forEach(key => store.removeItem(key));
+    return keys.length;
+}
+
+function announceStorageFull(detail) {
+    if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+    if (typeof CustomEvent !== "function") return;
+
+    try {
+        window.dispatchEvent(new CustomEvent(STORAGE_FULL_EVENT, { detail }));
+    } catch {
+        // Solo es un aviso.
+    }
+}
+
+// Unica puerta de escritura al almacen. Con el navegador lleno, un DATO tiene
+// prioridad sobre las copias de pantalla: se borran y se reintenta una vez. Si
+// aun no cabe se lanza el error (nunca se descarta en silencio), con un texto
+// que se pueda mostrar. Una copia de pantalla que no cabe solo falla: quien la
+// escribe ya lo atrapa y la pantalla se calcula normal.
+function writeItem(store, key, value) {
+    try {
+        store.setItem(key, value);
+        return;
+    } catch (error) {
+        if (!isQuotaError(error) || String(key).startsWith(REGENERABLE_KEY_PREFIX)) {
+            throw error;
+        }
+    }
+
+    const freed = freeRegenerableSpace(store, key);
+
+    try {
+        store.setItem(key, value);
+        announceStorageFull({ key, freed, saved: true });
+    } catch (error) {
+        announceStorageFull({ key, freed, saved: false });
+
+        if (!isQuotaError(error)) throw error;
+
+        const full = new Error(
+            "El navegador de este computador no tiene espacio para guardar este cambio y no se guardo. " +
+            "Cierra las otras pestanas de TurnoPlus, recarga la pagina y vuelve a intentarlo."
+        );
+        full.code = "storage-full";
+        full.cause = error;
+        throw full;
+    }
+}
+
 function cloneFallback(fallback) {
     if (Array.isArray(fallback)) {
         return [...fallback];
@@ -178,7 +254,7 @@ export function setRaw(key, value) {
     const nextValue = String(value);
     const previousValue = store.getItem(key);
 
-    store.setItem(key, nextValue);
+    writeItem(store, key, nextValue);
 
     if (previousValue !== nextValue) {
         notifyPersistenceChanged([key], "set", {
@@ -295,7 +371,7 @@ export function replaceLocalSnapshot(snapshot = {}, {
             const nextValue = String(value);
 
             if (store.getItem(key) !== nextValue) {
-                store.setItem(key, nextValue);
+                writeItem(store, key, nextValue);
                 changedKeys.add(key);
             }
         });
@@ -343,7 +419,7 @@ export function replaceLocalSnapshotSubset(
             const nextValue = String(value);
 
             if (store.getItem(key) !== nextValue) {
-                store.setItem(key, nextValue);
+                writeItem(store, key, nextValue);
                 changedKeys.add(key);
             }
         });
@@ -381,7 +457,7 @@ export function applyLocalPatch(patch = {}, { silent = true } = {}) {
             const nextValue = String(value);
             if (store.getItem(key) === nextValue) return;
 
-            store.setItem(key, nextValue);
+            writeItem(store, key, nextValue);
             changedKeys.push(key);
         });
     } finally {

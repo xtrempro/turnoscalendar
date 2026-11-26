@@ -457,7 +457,7 @@ import {
     calcularHorasMesPerfil,
     renderSummaryHTML
 } from "./hoursEngine.js";
-import { getRaw, setRaw, getJSON, setJSON, listKeys, isInternalKey } from "./persistence.js";
+import { getRaw, setRaw, getJSON, setJSON, listKeys, isInternalKey, STORAGE_FULL_EVENT } from "./persistence.js";
 import {
     getProfileData,
     saveProfileData,
@@ -8964,6 +8964,30 @@ window.addEventListener("proturnos:persistenceChanged", event => {
 
     hoursValidationDataStamp += 1;
     scheduleHoursValidationRender(1500);
+});
+
+// El navegador se lleno. Si se hizo espacio borrando copias de pantalla, solo
+// queda anotado. Si aun asi un dato no cupo, se avisa (a lo mas una vez por
+// minuto): quien escribia ya recibio el error, pero muchas pantallas no lo
+// muestran.
+let storageFullWarnedAt = 0;
+window.addEventListener(STORAGE_FULL_EVENT, event => {
+    const { freed = 0, saved = false } = event?.detail || {};
+
+    recordPerformanceEvent("persistence:storage-full", {
+        type: "storage",
+        keyCount: freed,
+        partial: !saved
+    });
+
+    if (saved || Date.now() - storageFullWarnedAt < 60000) return;
+
+    storageFullWarnedAt = Date.now();
+    showAppToast(
+        "Este computador no tiene espacio para guardar los cambios y el ultimo no se guardo. " +
+        "Cierra las otras pestanas de TurnoPlus y recarga la pagina.",
+        { title: "Sin espacio en el navegador", variant: "warn", duration: 15000 }
+    );
 });
 
 // Lo que llega de otra sesion se aplica sin persistenceChanged.
