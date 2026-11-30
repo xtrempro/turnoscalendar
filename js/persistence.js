@@ -46,14 +46,162 @@ const INTERNAL_KEY_PREFIXES = [
 let activeDriver = LOCAL_DRIVER;
 let suppressChangeEvents = 0;
 
+// ───────── Copia en memoria del almacen (auditoria de rendimiento H-1) ─────────
+//
+// Cada localStorage.getItem entrega una cadena NUEVA, asi que la cache de
+// parseo tenia que volver a recorrerla entera en cada lectura: 40-62 % de la
+// CPU de la app era releer el almacen. La copia guarda la cadena que se leyo y
+// la entrega tal cual mientras nadie la cambie.
+//
+// Solo se activa con el localStorage REAL del navegador (o a pedido, con
+// enableStateCache). El motor del servidor y las pruebas usan un almacen falso
+// al que a veces escriben por fuera: alli todo sigue leyendo directo.
+//
+// Como se mantiene al dia:
+//   - toda escritura de la app pasa por aqui (writeItem/removeKey/replace*);
+//   - lo que escribe OTRA pestana llega por el evento `storage`;
+//   - si cambia el objeto localStorage (otra unidad en el servidor, pruebas),
+//     se descarta todo.
+// Las claves que escriben otros por su cuenta (Firebase, el monitor de
+// rendimiento, el login con Google) nunca se copian.
+// Copias de pantalla: se rehacen solas, nunca son el unico lugar de un dato.
+const REGENERABLE_KEY_PREFIX = "proturnos_ui_cache_";
+const UNMIRRORED_KEY_PREFIXES = ["firebase", "proturnos_perf_", "turnoplus_google_"];
+const STATE_VERSION_IGNORED_PREFIXES = [REGENERABLE_KEY_PREFIX, "proturnos_perf_"];
+
+let stateCacheForced = false;
+let mirroredBackend = null;
+let mirroredStore = null;
+const mirror = new Map();
+let stateVersion = 0;
+let storageListenerInstalled = false;
+
+function isRealBrowserStorage(store) {
+    return typeof Storage !== "undefined" && store instanceof Storage;
+}
+
+function isMirroredKey(key) {
+    const text = String(key);
+    return !UNMIRRORED_KEY_PREFIXES.some(prefix => text.startsWith(prefix));
+}
+
+// Version del estado: sube con cada cambio de un DATO (no de una copia de
+// pantalla). Las memorias de calculo (contratos, historial de contrato) se
+// rehacen cuando cambia.
+function bumpStateVersion(key = "") {
+    const text = String(key || "");
+
+    if (text && STATE_VERSION_IGNORED_PREFIXES.some(prefix => text.startsWith(prefix))) return;
+
+    stateVersion++;
+}
+
+function installStorageListener() {
+    if (storageListenerInstalled) return;
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+
+    storageListenerInstalled = true;
+    window.addEventListener("storage", event => {
+        if (event?.storageArea && mirroredBackend && event.storageArea !== mirroredBackend) return;
+
+        if (event?.key === null || event?.key === undefined) {
+            mirror.clear();
+            bumpStateVersion();
+            return;
+        }
+
+        mirror.delete(event.key);
+        bumpStateVersion(event.key);
+    });
+}
+
+function makeMirroredStore(backend) {
+    return {
+        get length() { return backend.length; },
+        key(index) { return backend.key(index); },
+        getItem(key) {
+            if (!isMirroredKey(key)) return backend.getItem(key);
+            if (mirror.has(key)) return mirror.get(key);
+
+            const value = backend.getItem(key);
+            mirror.set(key, value);
+            return value;
+        },
+        setItem(key, value) {
+            const text = String(value);
+
+            try {
+                backend.setItem(key, text);
+            } catch (error) {
+                // No se sabe que quedo: la proxima lectura va al almacen.
+                mirror.delete(key);
+                throw error;
+            }
+
+            if (isMirroredKey(key)) mirror.set(key, text);
+            bumpStateVersion(key);
+        },
+        removeItem(key) {
+            backend.removeItem(key);
+            mirror.delete(key);
+            bumpStateVersion(key);
+        },
+        clear() {
+            backend.clear();
+            mirror.clear();
+            bumpStateVersion();
+        }
+    };
+}
+
+// Para la prueba de equivalencia y las pruebas: activa la copia y la version
+// aunque el almacen no sea el del navegador.
+export function enableStateCache(enabled = true) {
+    stateCacheForced = Boolean(enabled);
+    mirroredBackend = null;
+    mirroredStore = null;
+    mirror.clear();
+    bumpStateVersion();
+}
+
+/**
+ * Version del estado guardado, o null si la copia en memoria no esta activa
+ * (servidor, pruebas): entonces quien memoriza debe calcular siempre.
+ */
+export function getStateVersion() {
+    storage();
+    return mirroredStore ? stateVersion : null;
+}
+
 // Persistence boundary: Firebase can later hydrate a cache and keep this API sync.
 function storage() {
     if (typeof globalThis === "undefined") return null;
-    return globalThis.localStorage || null;
+
+    const backend = globalThis.localStorage || null;
+
+    if (!backend) return null;
+    if (backend === mirroredBackend) return mirroredStore;
+
+    if (!stateCacheForced && !isRealBrowserStorage(backend)) {
+        if (mirroredBackend) {
+            mirroredBackend = null;
+            mirroredStore = null;
+            mirror.clear();
+            bumpStateVersion();
+        }
+        return backend;
+    }
+
+    // Almacen nuevo (o el primero): nada de lo copiado vale.
+    mirror.clear();
+    bumpStateVersion();
+    mirroredBackend = backend;
+    mirroredStore = makeMirroredStore(backend);
+    installStorageListener();
+
+    return mirroredStore;
 }
 
-// Copias de pantalla: se rehacen solas, nunca son el unico lugar de un dato.
-const REGENERABLE_KEY_PREFIX = "proturnos_ui_cache_";
 export const STORAGE_FULL_EVENT = "proturnos:storageFull";
 
 function isQuotaError(error) {

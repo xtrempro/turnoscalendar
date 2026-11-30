@@ -8,7 +8,8 @@ import {
     setJSON,
     getNumber,
     listKeys,
-    moveKey
+    moveKey,
+    getStateVersion
 } from "./persistence.js";
 
 let currentProfile = null;
@@ -681,7 +682,32 @@ function normalizeContractHistoryValue(value) {
     return text === "Sin contrato" ? "" : text;
 }
 
+// Memoria por version del estado (auditoria de rendimiento H-2): el motor de
+// turnos pregunta el tipo de contrato por cada persona-dia y esto releia y
+// reordenaba el historial cada vez. Solo lee: quien lo usa no lo modifica.
+const contractTypeHistoryMemo = new Map();
+let contractTypeHistoryMemoVersion = null;
+
 function contractTypeHistoryEvents(profile = currentProfile) {
+    const version = getStateVersion();
+
+    if (version === null) return buildContractTypeHistoryEvents(profile);
+
+    if (version !== contractTypeHistoryMemoVersion) {
+        contractTypeHistoryMemo.clear();
+        contractTypeHistoryMemoVersion = version;
+    }
+
+    const key = String(profile ?? "");
+
+    if (!contractTypeHistoryMemo.has(key)) {
+        contractTypeHistoryMemo.set(key, buildContractTypeHistoryEvents(profile));
+    }
+
+    return contractTypeHistoryMemo.get(key);
+}
+
+function buildContractTypeHistoryEvents(profile = currentProfile) {
     return getContractHistory(profile)
         .flatMap(entry =>
             entry.changes

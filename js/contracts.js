@@ -12,7 +12,7 @@ import {
     getContractTypeAt
 } from "./storage.js";
 import { TURNO } from "./constants.js";
-import { getJSON } from "./persistence.js";
+import { getJSON, getStateVersion } from "./persistence.js";
 import {
     REPLACEMENT_ROTATION_MODE,
     normalizeReplacementRotationMode
@@ -722,7 +722,37 @@ export function getAllReplacementContracts() {
 // El motor de turnos busca por cada dia-persona el contrato que lo tiene de
 // puente o de reemplazado, que casi nunca existe; recorrer primero toda la
 // unidad hacia que armar un mes tardara segundos.
+//
+// Ademas se memoriza la lista entera por version del estado Y por dia
+// (auditoria de rendimiento H-2): isReplacementProfile sin fecha pregunta por
+// HOY, asi que pasada la medianoche la lista puede cambiar sin que nadie
+// escriba. Cada llamada recibe copias: los contratos y sus excludedDates no se
+// comparten con la memoria.
+let replacementContractsMemo = null;
+let replacementContractsMemoKey = "";
+
 function replacementContractsWhere(matches) {
+    const version = getStateVersion();
+
+    if (version === null) return computeReplacementContractsWhere(matches);
+
+    const now = new Date();
+    const memoKey = `${version}|${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+
+    if (!replacementContractsMemo || replacementContractsMemoKey !== memoKey) {
+        replacementContractsMemo = computeReplacementContractsWhere(() => true);
+        replacementContractsMemoKey = memoKey;
+    }
+
+    return replacementContractsMemo
+        .filter(matches)
+        .map(contract => ({
+            ...contract,
+            excludedDates: [...(contract.excludedDates || [])]
+        }));
+}
+
+function computeReplacementContractsWhere(matches) {
     return getProfiles()
         .flatMap(profile => {
             const contracts = getContractsForProfile(profile.name)

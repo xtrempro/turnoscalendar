@@ -19,6 +19,8 @@
 // Uso:
 //   node scripts/perf/equivalencia.mjs              compara con la referencia
 //   node scripts/perf/equivalencia.mjs --actualizar reescribe la referencia
+//   node scripts/perf/equivalencia.mjs --sin-cache  sin la copia en memoria del
+//                                                   almacen ni las memorias
 //
 // La referencia depende de la zona horaria del equipo (America/Santiago): se
 // genera y se compara en el mismo tipo de equipo.
@@ -39,9 +41,13 @@ for (let d = new Date(2025, 10, 1); d <= new Date(2027, 0, 1); d = new Date(d.ge
     MESES.push([d.getFullYear(), d.getMonth()]);
 }
 
-export async function tomarFoto() {
+// Por omision la foto se toma con la copia en memoria del almacen y las
+// memorias de calculo ACTIVAS, como corren en el navegador (en Node vienen
+// apagadas porque el almacen no es el real). --sin-cache las deja apagadas.
+export async function tomarFoto({ cache = true } = {}) {
     const estado = await construirEstadoFicticio();
-    const { getJSON } = await import("../../js/persistence.js");
+    const { getJSON, enableStateCache } = await import("../../js/persistence.js");
+    enableStateCache(cache);
     const storage = await import("../../js/storage.js");
     const { getTurnoReal } = await import("../../js/turnEngine.js");
     const { calcularHorasMesPerfil } = await import("../../js/hoursEngine.js");
@@ -128,7 +134,7 @@ export function diferencias(a, b, ruta = "", salida = [], limite = 40) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const inicio = Date.now();
-    const foto = await tomarFoto();
+    const foto = await tomarFoto({ cache: !process.argv.includes("--sin-cache") });
     const segundos = ((globalThis.performance?.now?.() ?? 0) / 1000).toFixed(1);
 
     mkdirSync(path.dirname(ACTUAL), { recursive: true });
