@@ -68,7 +68,7 @@ import {
     formatCoverageTimeLeft,
     stageLabel
 } from "./autoCoveragePlan.js";
-import { runCooperativeRange } from "./mainThreadScheduler.js";
+import { runCooperativeRange, yieldToMainThread } from "./mainThreadScheduler.js";
 import { measurePerformance } from "./performanceMonitor.js";
 
 const APPLICANTS_KEY = "staffing_applicants";
@@ -2158,6 +2158,7 @@ function weeklyRotaGapsForCell(group, people, date = currentDate) {
 // Se guarda por ventana y por dia de hoy, y se vacia junto al analisis del mes:
 // lo que invalida a uno invalida al otro.
 const ROTA_GAP_CACHE = new Map();
+const ROTA_GAP_IN_FLIGHT = new Map();
 
 function rotaGapCacheKey(days, today) {
     return [
@@ -2199,7 +2200,35 @@ export async function ensureRotaGapShifts({
 
     if (cached) return cached;
 
+    // Quien pida el mismo barrido mientras corre (Inicio y Calendario Mensual)
+    // espera ESE calculo en vez de lanzar otro. Va con la version: tras un
+    // cambio de datos se calcula de nuevo.
     const version = analizarMesCacheVersion;
+    const inFlightKey = `${cacheKey}|${version}`;
+    const running = ROTA_GAP_IN_FLIGHT.get(inFlightKey);
+
+    if (running) return running;
+
+    const sweep = sweepRotaGapShifts(days, today, cacheKey, version);
+
+    ROTA_GAP_IN_FLIGHT.set(inFlightKey, sweep);
+
+    try {
+        return await sweep;
+    } finally {
+        if (ROTA_GAP_IN_FLIGHT.get(inFlightKey) === sweep) {
+            ROTA_GAP_IN_FLIGHT.delete(inFlightKey);
+        }
+    }
+}
+
+async function sweepRotaGapShifts(days, today, cacheKey, version) {
+    // Se cede el hilo ANTES del primer dia. Una funcion async corre de
+    // corrido hasta su primer await, y el dia 0 -el mas caro: parte con la
+    // cache de ausencias vacia- se calculaba dentro del pintado de Inicio
+    // (3,9 s a CPU x4 en el banco, auditoria de rendimiento H-3).
+    await yieldToMainThread();
+
     const absenceCache = new Map();
     const rows = [];
     const result = await runCooperativeRange(

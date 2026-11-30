@@ -266,15 +266,34 @@ test("sin datos todavia, la tarjeta sale con un aviso", () => {
 
 test("el barrido cede el hilo entre dia y dia", () => {
     assert.match(
-        grab(staffing, "ensureRotaGapShifts"),
+        grab(staffing, "sweepRotaGapShifts"),
         /await runCooperativeRange\(/
     );
+});
+
+test("el barrido cede el hilo ANTES del primer dia (no calcula dentro del pintado)", () => {
+    // Una funcion async corre de corrido hasta su primer await: sin esto el
+    // dia 0 se calculaba dentro de brechaWidget (auditoria de rendimiento H-3).
+    assert.match(
+        grab(staffing, "sweepRotaGapShifts"),
+        /^\s*await yieldToMainThread\(\);[\s\S]*await runCooperativeRange\(/m
+    );
+});
+
+test("dos pedidos del mismo barrido comparten un solo calculo", () => {
+    const cuerpo = grab(staffing, "ensureRotaGapShifts");
+
+    // Inicio y Calendario Mensual piden el mismo barrido; con la version en la
+    // clave, un cambio de datos no reutiliza un calculo viejo.
+    assert.match(cuerpo, /const inFlightKey = `\$\{cacheKey\}\|\$\{version\}`;/);
+    assert.match(cuerpo, /if \(running\) return running;/);
+    assert.match(cuerpo, /ROTA_GAP_IN_FLIGHT\.delete\(inFlightKey\)/);
 });
 
 test("un barrido abandonado no se guarda ni repinta", () => {
     // Mezclaria dos fotos distintas de los datos.
     assert.match(
-        grab(staffing, "ensureRotaGapShifts"),
+        grab(staffing, "sweepRotaGapShifts"),
         /if \(!result\.completed\) return null;/
     );
     assert.match(
