@@ -173,3 +173,62 @@ test("las listas del fragmento coinciden con las del modulo", () => {
     );
     assert.deepEqual(lista("PREFIJOS").filter(p => p !== "otro").sort(), [...prefijos].sort());
 });
+
+// Con eventos producidos por el MONITOR REAL (js/performanceMonitor.js), no
+// armados a mano: recordPerformanceEvent guarda sus campos en `detail` y
+// measurePerformance arriba. El fragmento anterior leia solo arriba y daba
+// "0 pendientes" y `at: null` aunque hubiera datos (medicion de produccion
+// 2026-12-01).
+test("lee los campos tal como los guarda el monitor real", async () => {
+    const almacen = new Map();
+    globalThis.window = {
+        location: { search: "?perf=1", pathname: "/", hash: "", hostname: "example.test" },
+        localStorage: {
+            getItem: k => (almacen.has(k) ? almacen.get(k) : null),
+            setItem: (k, v) => almacen.set(k, String(v)),
+            removeItem: k => almacen.delete(k)
+        },
+        dispatchEvent() {}
+    };
+    globalThis.CustomEvent ??= class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } };
+    const monitor = await import("../js/performanceMonitor.js");
+    monitor.initPerformanceMonitor({ enabled: true });
+
+    monitor.recordPerformanceEvent("worker-app:verify-linked-docs", {
+        type: "worker-app", pendingCount: 23, expectedCount: 92, checkedCount: 92, failedCount: 0, signatureConfirmed: false
+    });
+    monitor.recordPerformanceEvent("worker-app:linked-doc-differences", {
+        type: "worker-app", pendingCount: 23,
+        collectionCounts: "workerSwapCandidates:23",
+        differingFields: "workerSwapCandidates.days",
+        differingPaths: "workerSwapCandidates.days.2026-12-01.marks"
+    });
+    monitor.recordPerformanceEvent("worker-app:publish-linked-docs", {
+        type: "worker-app", linkedCount: 46, targetCount: 1, requestedCount: 1, compatibilityChanged: false,
+        unmatched: "ana", origins: "cambio-local", keyPrefixes: "data"
+    });
+    await monitor.measurePerformance(
+        "worker-app:commit-worker-docs",
+        () => new Promise(r => setTimeout(r, 130)),
+        { documentCount: 2, collections: "workerMessageDirectory,workerSwapCandidates" },
+        { asyncThreshold: 120 }
+    );
+
+    const { copiado } = ejecutar(window.TurnoPlusPerf.events());
+    const informe = JSON.parse(copiado);
+    const [verificacion] = informe.verificaciones;
+    assert.equal(verificacion.pendientes, 23);
+    assert.equal(verificacion.esperados, 92);
+    assert.equal(verificacion.firmaConfirmada, false);
+    assert.match(verificacion.at, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(informe.diferencias[0].pendientes, 23);
+    assert.deepEqual(informe.diferencias[0].porColeccion, ["workerSwapCandidates:23"]);
+    assert.deepEqual(informe.diferencias[0].rutas, ["workerSwapCandidates.days.2026-12-01.marks"]);
+    const [decidido] = informe.publicaciones;
+    assert.equal(decidido.objetivos, 1);
+    assert.deepEqual(decidido.origenes, ["cambio-local"]);
+    assert.deepEqual(decidido.prefijos, ["data"]);
+    assert.equal(informe.envios.documentos, 2);
+    assert.equal(copiado.includes('"ana"'), false);
+    assert.equal("unmatched" in decidido, false);
+});

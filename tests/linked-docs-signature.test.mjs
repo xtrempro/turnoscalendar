@@ -113,9 +113,10 @@ test("la verificacion toma la foto ANTES de esperar y otra al terminar", () => {
     assert.match(fn, /const before = verificationSnapshot\(workspace\);[\s\S]*await pendingLinkedWorkerDocs\(workspace\)/);
     assert.match(fn, /after: verificationSnapshot\(currentWorkspace\(\)\)/);
     assert.match(fn, /if \(confirmed\) lastSwapCompatibilitySignature = confirmed;/);
-    // Con pendientes no se confirma: se repara como siempre.
-    assert.match(fn, /const confirmed = pending\.length\s*\?\s*""/);
-    assert.match(fn, /await commitWorkerDocBatches\(pending, workspace\.id\)/);
+    // Con pendientes se reponen y solo se confirma si se repusieron TODOS (el
+    // flujo real se ejecuta en linked-docs-publish-flow.test.mjs).
+    assert.match(fn, /await commitWorkerDocBatches\(pending, workspace\.id\);\s*repairedCount = pending\.length;/);
+    assert.match(fn, /pendingCount: pending\.length,\s*repairedCount\s*\}\);/);
 });
 
 test("la foto incluye unidad, sesion de sincronizacion y firma con el mismo universo que la publicacion", () => {
@@ -134,4 +135,18 @@ test("un trabajador que no se pudo armar cuenta como fallido", () => {
     assert.match(fn, /const expectedCount = primary\.length \* 2;/);
     assert.match(fn, /failedCount \+= 2 - \(documents\.length - built\);/);
     assert.match(fn, /return \{ documents, expectedCount, failedCount \};/);
+});
+
+// Reparacion completa (2026-12-01): con pendientes, confirma solo si se
+// repusieron TODOS, y siguen valiendo las demas protecciones.
+test("con pendientes confirma solo si se repusieron todos", () => {
+    const foto = { workspaceId: "u", generation: 3, repairs: 0, signature: "firma" };
+    const base = { before: foto, after: { ...foto }, expectedCount: 92, checkedCount: 92, failedCount: 0 };
+
+    assert.equal(confirmableVerifiedSignature({ ...base, pendingCount: 23, repairedCount: 23 }), "firma");
+    assert.equal(confirmableVerifiedSignature({ ...base, pendingCount: 23, repairedCount: 0 }), "", "envio fallido");
+    assert.equal(confirmableVerifiedSignature({ ...base, pendingCount: 23, repairedCount: 22 }), "", "parcial");
+    assert.equal(confirmableVerifiedSignature({ ...base, pendingCount: 23, repairedCount: 23, failedCount: 2, checkedCount: 90 }), "", "un trabajador sin comparar");
+    assert.equal(confirmableVerifiedSignature({ ...base, pendingCount: 23, repairedCount: 23, after: { ...foto, repairs: 1 } }), "", "reparacion pedida mientras tanto");
+    assert.equal(confirmableVerifiedSignature({ ...base, pendingCount: 23, repairedCount: 23, after: { ...foto, generation: 4 } }), "", "otra sesion");
 });

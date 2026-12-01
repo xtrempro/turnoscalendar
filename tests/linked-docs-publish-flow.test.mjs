@@ -222,6 +222,53 @@ test("la verificacion confirma cuando todo lo publicado coincide, y no si falta 
     assert.equal(s.signature(), "", "Carla no se pudo comparar: no se confirma");
 });
 
+// ───────── Reparacion del arranque (2026-12-01) ─────────
+// En produccion cada arranque reponia 23 documentos y, como la regla exigia
+// "0 pendientes", la firma nunca se confirmaba: la primera edicion volvia a
+// publicar a los 46. Ahora una reparacion COMPLETA y exitosa tambien confirma.
+test("la verificacion repone SOLO lo distinto y, si lo repuso todo, confirma la firma", async () => {
+    const s = escenario();
+    await s.publish(null);
+    s.run('lastSwapCompatibilitySignature = ""');
+    // El servidor reescribio mal el candidato de Bruno (un feriado como Diurno).
+    s.commits.length = 0;
+    s.control.storedOverride = ["workerSwapCandidates/uid-1"];
+    await s.verify();
+    assert.deepEqual(s.commits.map(c => [...c]), [["workerSwapCandidates/uid-1"]], "repone solo el distinto");
+    assert.notEqual(s.signature(), "", "reparacion completa: la firma queda confirmada");
+
+    await s.publish(["Ana Ficticia"]);
+    assert.equal(s.lastCommitSize(), 2, "la primera edicion ya no publica a todos");
+});
+
+test("si la reparacion falla no confirma y cae en la red (publicacion completa)", async () => {
+    const s = escenario();
+    await s.publish(null);
+    s.run('lastSwapCompatibilitySignature = ""');
+    s.control.storedOverride = ["workerSwapCandidates/uid-1"];
+    s.control.failCommit = true;
+    await s.verify();
+    assert.equal(s.signature(), "");
+    assert.equal(s.control.fullRepublish, 1);
+});
+
+for (const [nombre, cambio] of [
+    ["otra unidad", s => { s.control.workspace = { id: "otra-unidad", name: "Otra" }; }],
+    ["otra sesion de sincronizacion", s => s.run("syncGeneration++")],
+    ["otra compatibilidad", s => { s.rotativas["Bruno Ficticio"] = "Diurno"; }],
+    ["una reparacion pedida por otra publicacion", s => s.run("invalidateSwapCompatibilitySignature()")]
+]) {
+    test(`si durante la REPARACION cambia ${nombre} no se confirma`, async () => {
+        const s = escenario();
+        await s.publish(null);
+        s.run('lastSwapCompatibilitySignature = ""');
+        s.control.storedOverride = ["workerSwapCandidates/uid-1"];
+        s.control.duringCommit = () => { s.control.duringCommit = null; cambio(s); };
+        await s.verify();
+        assert.equal(s.signature(), "");
+    });
+}
+
 test("los feriados se calientan ANTES de armar documentos, al verificar y al publicar", async () => {
     const s = escenario();
     await s.publish(null);

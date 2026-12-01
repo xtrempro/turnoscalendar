@@ -3325,36 +3325,48 @@ async function verifyLinkedWorkerDocs() {
             failedCount
         } = await pendingLinkedWorkerDocs(workspace);
 
-        // Nada pendiente y TODO comprobado: los documentos publicados ya
-        // corresponden a esta compatibilidad. Se confirma su firma para que la
-        // primera edicion de la sesion publique solo al trabajador tocado.
-        const confirmed = pending.length
-            ? ""
-            : confirmableVerifiedSignature({
-                before,
-                after: verificationSnapshot(currentWorkspace()),
-                expectedCount,
-                checkedCount,
-                failedCount,
-                pendingCount: pending.length
-            });
+        // Falta algo: el servidor no llego a publicar, o la unidad viene de
+        // antes de que lo hiciera. Se repone solo lo que falta. Si el envio
+        // falla, se registra y se deja la firma sin confirmar.
+        let repairedCount = 0;
+        let repairError = null;
+
+        if (pending.length) {
+            try {
+                await commitWorkerDocBatches(pending, workspace.id);
+                repairedCount = pending.length;
+            } catch (error) {
+                repairError = error;
+            }
+        }
+
+        // TODO comprobado y nada pendiente (o todo lo pendiente repuesto): los
+        // documentos publicados corresponden a esta compatibilidad. Se confirma
+        // su firma para que la primera edicion de la sesion publique solo al
+        // trabajador tocado.
+        const confirmed = confirmableVerifiedSignature({
+            before,
+            after: verificationSnapshot(currentWorkspace()),
+            expectedCount,
+            checkedCount,
+            failedCount,
+            pendingCount: pending.length,
+            repairedCount
+        });
 
         if (confirmed) lastSwapCompatibilitySignature = confirmed;
 
         recordPerformanceEvent("worker-app:verify-linked-docs", {
             type: "worker-app",
             pendingCount: pending.length,
+            repairedCount,
             expectedCount,
             checkedCount,
             failedCount,
             signatureConfirmed: Boolean(confirmed)
         });
 
-        if (!pending.length) return;
-
-        // Falta algo: el servidor no llego a publicar, o la unidad viene de
-        // antes de que lo hiciera. Se repone solo lo que falta.
-        await commitWorkerDocBatches(pending, workspace.id);
+        if (repairError) throw repairError;
     } catch (error) {
         // Si la comprobacion falla se publica como antes: es la red, y una red
         // que no se puede comprobar tiene que tender a reponer.

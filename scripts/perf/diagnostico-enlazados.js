@@ -122,15 +122,20 @@
     const limpiarTokens = (texto, permitidos) => [...new Set(
         String(texto || "").split(",").filter(Boolean).map(t => (permitidos.has(t) ? t : "*"))
     )].sort();
-    const numero = valor => (Number.isFinite(Number(valor)) ? Number(valor) : null);
+    const numero = valor => (valor !== null && valor !== undefined && valor !== "" && Number.isFinite(Number(valor)) ? Number(valor) : null);
+    // `at` es la fecha ISO que pone el monitor; cualquier otra cosa no sale.
+    const hora = valor => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(String(valor || "")) ? valor : null);
     const booleano = valor => (typeof valor === "boolean" ? valor : null);
 
-    const eventos = perf.events();
+    // recordPerformanceEvent guarda sus campos dentro de `detail`;
+    // measurePerformance, arriba. Se leen los dos.
+    const eventos = perf.events().map(e => (e && e.detail && typeof e.detail === "object" ? { ...e, ...e.detail, at: e.at } : e));
     const verificaciones = eventos
         .filter(e => e.label === "worker-app:verify-linked-docs")
         .map(e => ({
-            at: numero(e.at),
+            at: hora(e.at),
             pendientes: Number(e.pendingCount) || 0,
+            reparados: numero(e.repairedCount),
             esperados: numero(e.expectedCount),
             comprobados: numero(e.checkedCount),
             fallidos: numero(e.failedCount),
@@ -139,7 +144,7 @@
     const publicaciones = eventos
         .filter(e => e.label === "worker-app:publish-linked-docs" || e.label === "worker-app:linked-docs-sent")
         .map(e => ({
-            at: numero(e.at),
+            at: hora(e.at),
             paso: e.label === "worker-app:linked-docs-sent" ? "enviado" : "decidido",
             ok: booleano(e.ok),
             compatibilidadCambio: booleano(e.compatibilityChanged),
@@ -154,7 +159,7 @@
     const diferencias = eventos
         .filter(e => e.label === "worker-app:linked-doc-differences")
         .map(e => ({
-            at: numero(e.at),
+            at: hora(e.at),
             pendientes: Number(e.pendingCount) || 0,
             porColeccion: limpiarConteos(e.collectionCounts),
             campos: limpiarLista(e.differingFields),
@@ -162,7 +167,7 @@
         }));
     const envios = eventos
         .filter(e => e.label === "worker-app:commit-worker-docs")
-        .map(e => ({ at: numero(e.at), documentos: Number(e.documentCount) || 0, ms: Math.round(Number(e.duration) || 0) }));
+        .map(e => ({ at: hora(e.at), documentos: Number(e.documentCount) || 0, ms: Math.round(Number(e.duration) || 0) }));
 
     const informe = {
         tomado: new Date().toISOString(),

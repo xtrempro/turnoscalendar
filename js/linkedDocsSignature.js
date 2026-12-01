@@ -9,7 +9,9 @@
 // acabara de probar que estaban al dia (diagnostico 2026-11-30).
 //
 // La verificacion puede confirmar la firma SOLO si:
-//   - no quedo nada pendiente;
+//   - no quedo nada pendiente, o se repusieron con exito TODOS los pendientes
+//     (2026-12-01: en produccion cada arranque reparaba 23 documentos y la
+//     firma nunca llegaba a confirmarse);
 //   - armo y comparo TODOS los documentos esperados (ninguno fallo);
 //   - al terminar siguen la misma unidad, la misma sesion de sincronizacion y
 //     la misma firma que al empezar (nada cambio mientras se esperaba).
@@ -26,10 +28,13 @@ export function confirmableVerifiedSignature({
     expectedCount = 0,
     checkedCount = 0,
     failedCount = 0,
-    pendingCount = 0
+    pendingCount = 0,
+    repairedCount = 0
 } = {}) {
     if (!before.signature) return "";
-    if (pendingCount !== 0) return "";
+    // Con pendientes, solo si se repusieron TODOS (y el envio salio bien: quien
+    // llama solo pasa repairedCount despues de un envio sin error).
+    if (pendingCount !== 0 && repairedCount !== pendingCount) return "";
     if (failedCount !== 0) return "";
     if (!(expectedCount > 0) || checkedCount !== expectedCount) return "";
     if (!before.workspaceId || before.workspaceId !== after.workspaceId) return "";
