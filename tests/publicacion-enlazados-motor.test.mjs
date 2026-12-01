@@ -41,6 +41,9 @@ function instalarGlobales() {
         querySelectorAll: () => []
     };
     globalThis.window.document = globalThis.document;
+    // buildLinkedWorkerDocuments calienta los feriados (2026-12-01): sin red,
+    // salen solo de lo sembrado, como en el servidor.
+    globalThis.fetch = async () => { throw new Error("sin red en la prueba"); };
 }
 
 function memoria(seed = {}) {
@@ -86,7 +89,7 @@ test("el bundle del servidor arma los dos documentos por enlazado", { skip: !hay
 
     engine.seedLinkedDocsContext({ blockedDays: [] });
 
-    const built = engine.buildLinkedWorkerDocuments(
+    const built = await engine.buildLinkedWorkerDocuments(
         { id: "ws", name: "Imagenologia" },
         LINKS,
         "2026-09-10T01:00:00.000Z"
@@ -113,7 +116,7 @@ test("canSwapProfiles corre en el servidor y respeta el estamento", { skip: !hay
 
     engine.seedLinkedDocsContext({ blockedDays: [] });
 
-    const built = engine.buildLinkedWorkerDocuments(
+    const built = await engine.buildLinkedWorkerDocuments(
         { id: "ws", name: "Imagenologia" },
         LINKS,
         "2026-09-10T01:00:00.000Z"
@@ -152,7 +155,7 @@ test("en el servidor, un Diurno solo es compatible con otro Diurno", { skip: !ha
 
     engine.seedLinkedDocsContext({ blockedDays: [] });
 
-    const built = engine.buildLinkedWorkerDocuments(
+    const built = await engine.buildLinkedWorkerDocuments(
         { id: "ws", name: "Imagenologia" },
         [
             { uid: "uid-dani", profileName: "DANI DIURNO", profileRut: "4-3", updatedAtISO: "2026-09-01T00:00:00.000Z" },
@@ -180,7 +183,7 @@ test("el sello de la corrida es UNO solo para todos los documentos", { skip: !ha
 
     engine.seedLinkedDocsContext({ blockedDays: [] });
 
-    const built = engine.buildLinkedWorkerDocuments(
+    const built = await engine.buildLinkedWorkerDocuments(
         { id: "ws", name: "Imagenologia" },
         LINKS,
         "2026-09-10T01:00:00.000Z"
@@ -202,10 +205,10 @@ test("dos corridas seguidas producen documentos equivalentes", { skip: !hayBundl
 
     engine.seedLinkedDocsContext({ blockedDays: [] });
 
-    const uno = engine.buildLinkedWorkerDocuments(
+    const uno = await engine.buildLinkedWorkerDocuments(
         { id: "ws", name: "Imagenologia" }, LINKS, "2026-09-10T01:00:00.000Z"
     );
-    const dos = engine.buildLinkedWorkerDocuments(
+    const dos = await engine.buildLinkedWorkerDocuments(
         { id: "ws", name: "Imagenologia" }, LINKS, "2026-09-10T09:45:00.000Z"
     );
 

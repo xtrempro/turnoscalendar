@@ -1074,6 +1074,20 @@ function resolveProjectionProfile(profileName, link = {}) {
     return null;
 }
 
+/**
+ * Calienta la cache de feriados (sincrona) para los anios que cubren las
+ * ventanas del motor. La usan la proyeccion completa y los documentos livianos:
+ * los dos tienen que calcular los dias con los MISMOS feriados.
+ */
+export async function primeEngineHolidays(today = new Date()) {
+    const baseYear = today.getFullYear();
+
+    await Promise.all(
+        [baseYear - 1, baseYear, baseYear + 1, baseYear + 2]
+            .map(year => fetchHolidays(year))
+    );
+}
+
 export async function buildFullProjection(
     profileName,
     { link = {}, workspace = {} } = {},
@@ -1085,13 +1099,9 @@ export async function buildFullProjection(
         return buildMissingProfilePayload(link, workspace, profileName);
     }
 
-    // getCachedHolidays (usado en computeMonthDays) lee la cache de módulo, que es
-    // síncrona: hay que calentarla con fetchHolidays antes de computar los días.
     const baseYear = today.getFullYear();
-    await Promise.all(
-        [baseYear - 1, baseYear, baseYear + 1, baseYear + 2]
-            .map(year => fetchHolidays(year))
-    );
+
+    await primeEngineHolidays(today);
 
     const schedule = computeProfileSchedule(profile, today);
     const leaveBalancesByYear = await leaveBalancesByScheduleYear(profile.name, schedule, today);
@@ -1213,7 +1223,16 @@ export async function buildFullProjection(
 // candidato de cambio de turno). Viven en su propio módulo, sin conocer el
 // motor; aquí se les inyecta el cálculo de agenda para que la banda de días que
 // viaja a la PWA sea EXACTAMENTE la misma que la de la proyección.
-export function buildLinkedWorkerDocuments(workspace, links, nowISO) {
+//
+// getCachedHolidays (usado en computeMonthDays) lee la cache de modulo, que es
+// SINCRONA, y el harness la vacia antes de cada corrida. Sin calentarla aqui,
+// los candidatos salian sin feriados: un Diurno aparecia trabajando el 8-dic,
+// el 25-dic, el 1-ene... mientras la proyeccion completa (que si calienta) y el
+// navegador lo daban Libre. Cada arranque el navegador "reparaba" esos
+// documentos y el servidor los volvia a escribir mal (produccion 2026-12-01).
+export async function buildLinkedWorkerDocuments(workspace, links, nowISO) {
+    await primeEngineHolidays(new Date());
+
     return buildLinkedWorkerDocumentsCore(
         workspace,
         links,

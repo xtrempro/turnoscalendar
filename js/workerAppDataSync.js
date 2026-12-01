@@ -330,6 +330,19 @@ function recordWorkerAppPublishDeferred(delay, reason = "user-active") {
     });
 }
 
+// computeMonthDays lee los feriados con getCachedHolidays, que es SINCRONO y
+// devuelve {} si nadie los cargo antes. Antes de armar documentos para la PWA se
+// calientan los mismos anios que el motor del servidor (primeEngineHolidays):
+// sin eso, un Diurno salia trabajando en los feriados (produccion 2026-12-01).
+async function primeScheduleHolidays(today = new Date()) {
+    const baseYear = today.getFullYear();
+
+    await Promise.all(
+        [baseYear - 1, baseYear, baseYear + 1, baseYear + 2]
+            .map(year => fetchHolidays(year))
+    );
+}
+
 function hotScheduleRange(today = new Date()) {
     return {
         start: new Date(today.getFullYear(), today.getMonth(), 1),
@@ -3367,6 +3380,8 @@ async function buildLinkedWorkerDocsForWorkspace(workspace) {
     );
     const nowISO = new Date().toISOString();
     const documents = [];
+
+    await primeScheduleHolidays();
     // Dos documentos por enlazado. Un trabajador que no se pudo armar NO cuenta
     // como comprobado: sin esto, "0 pendientes" podia esconder documentos que
     // nunca se compararon.
@@ -3618,6 +3633,8 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
     // sigue siendo por trabajador: un perfil que no se pueda armar no puede
     // llevarse por delante la publicacion de los demas.
     const documents = [];
+
+    await primeScheduleHolidays();
 
     targets.forEach(item => {
         try {

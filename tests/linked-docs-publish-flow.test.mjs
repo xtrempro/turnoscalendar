@@ -41,12 +41,22 @@ function escenario() {
         failCommit: false,
         duringCommit: null,
         duringRead: null,
+        built: 0,
+        primed: 0,
+        primedLate: false,
+        fullRepublish: 0,
         workspace: { id: "unidad-ficticia", name: "Unidad Ficticia" }
     };
 
     const context = vm.createContext({
         console: { warn() {} },
         syncGeneration: 1,
+        // Feriados: se cuenta el precalentado y se detecta si llega DESPUES de
+        // empezar a armar documentos (eso dejaba a un Diurno trabajando en
+        // feriado, produccion 2026-12-01).
+        primeScheduleHolidays: async () => { control.primed++; control.builtAtPrime = control.built; },
+        // La red de la verificacion: si algo revienta, republica a todos.
+        publishLinkedWorkerDocs: async () => { control.fullRepublish++; },
         getTurnChangeConfig: () => ({}),
         getRotativa: name => rotativas[name],
         getProfiles: () => profiles,
@@ -65,6 +75,7 @@ function escenario() {
         waitWorkerAppIdle: async () => {},
         retireDuplicateWorkerLinkDocs: async () => {},
         buildWorkerMessageDirectoryPayload: (link, profile, _ws, nowISO) => {
+            control.built++;
             if (control.failBuildFor.has(profile.name)) throw new Error("perfil roto");
             return { worker: profile.name, updatedAtISO: nowISO };
         },
@@ -90,7 +101,13 @@ function escenario() {
                     if (control.duringRead) control.duringRead();
                     const docs = [...stored.entries()]
                         .filter(([key]) => key.startsWith(`${name}/`))
-                        .map(([key, data]) => ({ id: key.split("/")[1], data: () => data }));
+                        .map(([key, data]) => ({
+                            id: key.split("/")[1],
+                            // Un documento "viejo": lo que hay en Firestore difiere.
+                            data: () => (control.storedOverride?.includes(key)
+                                ? { ...data, days: { "2026-12-08": { turno: 4, label: "Diurno" } } }
+                                : data)
+                        }));
                     return { forEach: fn => docs.forEach(fn) };
                 }
             }
@@ -203,4 +220,16 @@ test("la verificacion confirma cuando todo lo publicado coincide, y no si falta 
     s.control.failBuildFor.add("Carla Ficticia");
     await s.verify();
     assert.equal(s.signature(), "", "Carla no se pudo comparar: no se confirma");
+});
+
+test("los feriados se calientan ANTES de armar documentos, al verificar y al publicar", async () => {
+    const s = escenario();
+    await s.publish(null);
+    assert.equal(s.control.primed, 1);
+    assert.equal(s.control.builtAtPrime, 0, "publicar: se calienta antes del primer documento");
+
+    const antes = s.control.built;
+    await s.verify();
+    assert.equal(s.control.primed, 2);
+    assert.equal(s.control.builtAtPrime, antes, "verificar: se calienta antes del primer documento");
 });
