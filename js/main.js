@@ -594,6 +594,7 @@ import {
     replacementRotationModeLabel
 } from "./replacementRotation.js";
 import {
+    canEditMenu,
     canEditTarget,
     canViewTarget,
     firstViewableTarget,

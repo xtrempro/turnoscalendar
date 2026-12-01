@@ -14,13 +14,23 @@ class MemoryStorage {
 
 const events = [];
 globalThis.localStorage = new MemoryStorage();
-globalThis.window = { dispatchEvent: event => events.push(event) };
+globalThis.window = {
+    dispatchEvent: event => events.push(event),
+    addEventListener() {},
+    removeEventListener() {}
+};
 globalThis.CustomEvent = class {
     constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
 };
 const attendance = await import("../js/attendanceImport.js");
 const fixture = await readFile(new URL("./fixtures/registro-asistencia.xls", import.meta.url));
 const main = await readFile(new URL("../js/main.js", import.meta.url), "utf8");
+const workspacePermissions = await import("../js/workspacePermissions.js");
+// El flujo debe recibir solo las dependencias que main realmente importa.
+// Inyectar canEditMenu a mano ocultaba la importacion ausente en produccion.
+const permissionImports = main.match(
+    /import\s*\{([^}]+)\}\s*from\s*["']\.\/workspacePermissions\.js["']/
+)[1].split(",").map(name => name.trim()).filter(Boolean);
 const binding = main.slice(
     main.indexOf("function bindAttendanceImport()"),
     main.indexOf("function renderHheeReturnTransferControl(")
@@ -43,11 +53,19 @@ function importUI({ flush = async () => ({ flushed: true }), canEdit = true } = 
         addEventListener: (_type, handler) => { change = handler; }
     };
     const calls = [];
+    const permissionBindings = Object.fromEntries(permissionImports.map(name => {
+        const [imported, local = imported] = name.split(/\s+as\s+/);
+        const exported = workspacePermissions[imported];
+        return [local, imported === "canEditMenu" ? key => {
+            assert.equal(key, "clockmarks");
+            return canEdit && exported(key);
+        } : exported];
+    }));
     const context = vm.createContext({
+        ...permissionBindings,
         DOM: { attendanceImportInput: input, attendanceImportStatus: status },
         document: { body: { dataset: { activeView: "home" } } },
         console: { warn() {} },
-        canEditMenu: key => { assert.equal(key, "clockmarks"); return canEdit; },
         importAttendanceFile: attendance.importAttendanceFile,
         ATTENDANCE_STATE_KEYS: attendance.ATTENDANCE_STATE_KEYS,
         requireConfirmedStateSave,
@@ -63,6 +81,13 @@ function importUI({ flush = async () => ({ flushed: true }), canEdit = true } = 
     vm.runInContext(`${binding}\nbindAttendanceImport();`, context);
     return { upload: () => change(), alerts, status, calls };
 }
+
+test("la carga usa el permiso importado por main y llega a confirmar el guardado", async () => {
+    const ui = importUI();
+    await ui.upload();
+    assert.equal(ui.calls.length, 1, "la comprobacion de permiso debe permitir leer y guardar el archivo");
+    assert.equal(ui.alerts[0].title, "Registro del reloj cargado");
+});
 
 test("la carga espera la confirmacion del servidor antes de anunciar exito", async () => {
     let confirm;
