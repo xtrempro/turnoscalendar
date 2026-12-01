@@ -143,7 +143,16 @@ async function abrirNavegador() {
     return { enviar, evaluar, cerrar };
 }
 
-const OBSERVAR_TAREAS = `(() => { if (!window.__tl) { window.__tl = []; new PerformanceObserver(l => l.getEntries().forEach(e => window.__tl.push([e.startTime, e.duration]))).observe({ type: "longtask", buffered: true }); } return true; })()`;
+const OBSERVAR_TAREAS = `(() => { if (!window.__tl) { window.__tl = []; new PerformanceObserver(l => l.getEntries().forEach(e => window.__tl.push([e.startTime, e.duration]))).observe({ type: "longtask", buffered: true }); } if (!window.__lotes) { window.__lotes = { n: 0 }; window.__fases = {}; window.addEventListener("proturnos:performance-event", e => { const d = e.detail || {}; if (d.label === "timeline:build-batch") window.__lotes.n++; if (!d.label || d.label === "browser:long-task") return; const f = window.__fases[d.label] || (window.__fases[d.label] = { n: 0, ms: 0 }); f.n++; f.ms += Number(d.duration) || 0; }); } return true; })()`;
+// Fases: suma de duraciones que la PROPIA app registra en su monitor, por
+// etiqueta. Las mediciones pueden anidarse (una fase dentro de otra), asi que no
+// se suman entre si: sirven para ver DONDE se va el tiempo, no para cuadrar el total.
+const LEER_FASES = `JSON.parse(JSON.stringify(window.__fases || {}))`;
+function restarFases(antes, despues) {
+    return Object.fromEntries(Object.entries(despues)
+        .map(([label, f]) => [label, { n: f.n - (antes[label]?.n || 0), ms: Math.round(f.ms - (antes[label]?.ms || 0)) }])
+        .filter(([, f]) => f.n > 0));
+}
 const TIMELINE_LISTO = `(() => { const d = document.getElementById("teamTimeline"); return Boolean(d && d.dataset.timelineState === "ready" && d.querySelector("[data-timeline-row]")); })()`;
 const CALENDARIO_LISTO = `document.querySelectorAll("#calendar > *").length > 20`;
 const INICIO_LISTO = `document.querySelectorAll("#homePanel .hm-card").length > 2`;
@@ -201,6 +210,9 @@ async function correr(base) {
     };
     const ir = destino => `() => document.querySelector('.nav-tile[data-target="${destino}"]').click()`;
     const mesTimeline = () => evaluar(`document.getElementById("teamTimeline")?.dataset.timelineMonthKey || ""`);
+    // Cuanto ocupan las copias (solo largos) y cuantos lotes de filas del
+    // Timeline se han armado: un lote armado = filas que no salieron de copia.
+    const copiasYConstrucciones = () => evaluar(`(() => { let timeline = 0, brecha = 0, total = 0; const claves = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k.startsWith("proturnos_ui_cache_")) continue; claves.push(k); const n = k.length + (localStorage.getItem(k) || "").length; total += n; if (k.startsWith("proturnos_ui_cache_timeline")) timeline += n; if (k.startsWith("proturnos_ui_cache_staffing")) brecha += n; } return { timeline, brecha, total, claves, lotes: window.__lotes?.n || 0 }; })()`);
 
     try {
         await arranque("Arranque en frio", `${base}/?sembrar=1`);
@@ -221,6 +233,37 @@ async function correr(base) {
         await paso("LOG", ir("auditLogPanel"));
         await paso("Perfil", ir("profileSection"));
         await paso("Inicio (vuelta)", ir("homePanel"), INICIO_LISTO, "#homePanel");
+
+        // Navegacion entre meses con VUELTAS a meses ya visitados: es donde se
+        // nota si una copia del Timeline sobrevivio o hubo que rehacerla. Va al
+        // final para no mover los escenarios de arriba.
+        await paso("Meses: Turnos de nuevo", ir("calendarPanel"), TIMELINE_LISTO, "#teamTimeline");
+        const pasosMes = [
+            ["Meses: +1 (visitado)", "nextBtn"],
+            ["Meses: +2 (nuevo)", "nextBtn"],
+            ["Meses: +1 (vuelta)", "prevBtn"],
+            ["Meses: inicial (vuelta)", "prevBtn"],
+            ["Meses: +1 (otra vuelta)", "nextBtn"]
+        ];
+        for (const [nombre, boton] of pasosMes) {
+            const actual = await mesTimeline();
+            const antes = await copiasYConstrucciones();
+            const fasesAntes = await evaluar(LEER_FASES);
+            await paso(nombre, `() => document.getElementById("${boton}").click()`, `(${TIMELINE_LISTO}) && document.getElementById("teamTimeline").dataset.timelineMonthKey !== ${JSON.stringify(actual)}`, "#teamTimeline");
+            const despues = await copiasYConstrucciones();
+            const fases = restarFases(fasesAntes, await evaluar(LEER_FASES));
+            const habia = new Set(antes.claves);
+            const hay = new Set(despues.claves);
+            Object.assign(r[nombre], {
+                fases,
+                copiasExpulsadas: antes.claves.filter(k => !hay.has(k)).length,
+                copiasNuevas: despues.claves.filter(k => !habia.has(k)).length,
+                lotesTimeline: despues.lotes - antes.lotes,
+                copiasTimeline: despues.timeline,
+                copiasBrecha: despues.brecha,
+                copiasTotal: despues.total
+            });
+        }
 
         // Tamaño de localStorage por prefijo (solo largos, nunca valores).
         r.almacenamiento = await evaluar(`(() => { const por = {}; let total = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); const n = k.length + (localStorage.getItem(k) || "").length; const p = k.startsWith("proturnos_ui_cache_") ? k.split("_").slice(0, 4).join("_") : (k.match(/^[a-zA-Z]+/) || ["?"])[0]; por[p] = (por[p] || 0) + n; total += n; } return { total, claves: localStorage.length, porPrefijo: Object.entries(por).sort((a, b) => b[1] - a[1]).slice(0, 15) }; })()`);
@@ -265,9 +308,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const escenarios = {};
     for (const nombre of nombres) {
         const filas = corridas.map(c => c[nombre]).filter(Boolean);
-        const campos = ["respuestaMs", "libreMs", "listaMs", "terminadaMs", "cpuMs", "tareasLargas", "mayorTareaMs", "domContentLoadedMs"];
+        const campos = ["respuestaMs", "libreMs", "listaMs", "terminadaMs", "cpuMs", "tareasLargas", "mayorTareaMs", "domContentLoadedMs", "lotesTimeline", "copiasTimeline", "copiasBrecha", "copiasTotal", "copiasExpulsadas", "copiasNuevas"];
+        const etiquetas = [...new Set(filas.flatMap(f => Object.keys(f.fases || {})))];
+        const fases = Object.fromEntries(etiquetas
+            .map(label => [label, mediana(filas.map(f => f.fases?.[label]?.ms ?? 0))])
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 12));
         escenarios[nombre] = {
-            mediana: Object.fromEntries(campos.map(c => [c, mediana(filas.map(f => f[c]))]).filter(([, v]) => v !== null)),
+            mediana: {
+                ...Object.fromEntries(campos.map(c => [c, mediana(filas.map(f => f[c]))]).filter(([, v]) => v !== null)),
+                ...(etiquetas.length ? { fases } : {})
+            },
             corridas: filas
         };
     }

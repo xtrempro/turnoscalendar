@@ -106,8 +106,19 @@ function installStorageListener() {
 
         if (event?.key === null || event?.key === undefined) {
             mirror.clear();
+            regenerableIndex = null;
             bumpStateVersion();
             return;
+        }
+
+        // Otra pestana escribio o borro una copia de pantalla: el presupuesto
+        // se lleva con su tamano real.
+        if (String(event.key).startsWith(REGENERABLE_KEY_PREFIX)) {
+            if (typeof event.newValue === "string") {
+                noteRegenerableEntry(event.key, event.key.length + event.newValue.length);
+            } else {
+                forgetRegenerableEntry(event.key);
+            }
         }
 
         mirror.delete(event.key);
@@ -149,6 +160,7 @@ function makeMirroredStore(backend) {
         clear() {
             backend.clear();
             mirror.clear();
+            regenerableIndex = null;
             bumpStateVersion();
         }
     };
@@ -226,8 +238,118 @@ function freeRegenerableSpace(store, keepKey = "") {
         }
     }
 
-    keys.forEach(key => store.removeItem(key));
+    keys.forEach(key => {
+        store.removeItem(key);
+        forgetRegenerableEntry(key);
+    });
     return keys.length;
+}
+
+// ───────── Presupuesto de las copias de pantalla ─────────
+//
+// Las copias (Brecha, Timeline, Calendario) tenian tope de CANTIDAD por
+// pantalla pero no de tamano, y llegaron a 1,7 M caracteres en el PC de
+// supervision (almacen ~93 % lleno, 2026-11-30). Todas comparten un
+// presupuesto: antes de escribir una se borran las mas antiguas hasta que
+// quepa.
+//
+// Para no recorrer el almacen en cada escritura (el Timeline escribe una copia
+// por fila) se lleva un indice en memoria: clave -> tamano, en orden de
+// escritura. Se arma UNA vez por almacen, leyendo `savedAt` de cada copia, y
+// despues se mantiene con cada escritura y borrado (tambien los que llegan de
+// otra pestana por el evento `storage`).
+export const REGENERABLE_BUDGET_CHARS = 1_000_000;
+
+let regenerableIndex = null;
+
+function regenerableIndexFor(store) {
+    const backend = globalThis.localStorage || store;
+
+    if (regenerableIndex && regenerableIndex.backend === backend) return regenerableIndex;
+
+    const found = [];
+
+    for (let index = 0; index < backend.length; index++) {
+        const key = backend.key(index);
+
+        if (!key || !key.startsWith(REGENERABLE_KEY_PREFIX)) continue;
+
+        // Directo al almacen: no se copian a memoria solo para medirlas.
+        const value = backend.getItem(key) || "";
+        const savedAt = Number(/"savedAt":(\d+)/.exec(value)?.[1]) || 0;
+
+        found.push({ key, size: key.length + value.length, savedAt });
+    }
+
+    found.sort((a, b) => a.savedAt - b.savedAt);
+
+    regenerableIndex = {
+        backend,
+        entries: new Map(found.map(entry => [entry.key, entry.size])),
+        total: found.reduce((sum, entry) => sum + entry.size, 0)
+    };
+
+    return regenerableIndex;
+}
+
+function forgetRegenerableEntry(key) {
+    if (!regenerableIndex || !regenerableIndex.entries.has(key)) return;
+
+    regenerableIndex.total -= regenerableIndex.entries.get(key);
+    regenerableIndex.entries.delete(key);
+}
+
+function noteRegenerableEntry(key, size) {
+    if (!regenerableIndex) return;
+
+    forgetRegenerableEntry(key);
+    regenerableIndex.entries.set(key, size);
+    regenerableIndex.total += size;
+}
+
+/** Tamano que el indice cree que ocupan las copias de pantalla (pruebas). */
+export function regenerableUsage() {
+    const store = storage();
+    if (!store) return { total: 0, entries: 0 };
+
+    const index = regenerableIndexFor(store);
+    return { total: index.total, entries: index.entries.size };
+}
+
+function writeRegenerableItem(store, key, value) {
+    const index = regenerableIndexFor(store);
+    const size = key.length + value.length;
+
+    // No cabe ni sola: no se guarda. La pantalla funciona igual (se calcula), y
+    // una version anterior de esa misma copia se quita para no servirla.
+    if (size > REGENERABLE_BUDGET_CHARS) {
+        if (index.entries.has(key)) {
+            store.removeItem(key);
+            forgetRegenerableEntry(key);
+        }
+        return;
+    }
+
+    // Una actualizacion libera lo que ocupaba su version anterior.
+    const previous = index.entries.get(key) || 0;
+
+    for (const [oldKey] of index.entries) {
+        if (index.total - previous + size <= REGENERABLE_BUDGET_CHARS) break;
+        if (oldKey === key) continue;
+
+        store.removeItem(oldKey);
+        forgetRegenerableEntry(oldKey);
+    }
+
+    try {
+        store.setItem(key, value);
+    } catch (error) {
+        // No se sabe que quedo: se vuelve a medir en la proxima escritura.
+        regenerableIndex = null;
+        throw error;
+    }
+
+    noteRegenerableEntry(key, size);
 }
 
 function announceStorageFull(detail) {
@@ -247,6 +369,11 @@ function announceStorageFull(detail) {
 // que se pueda mostrar. Una copia de pantalla que no cabe solo falla: quien la
 // escribe ya lo atrapa y la pantalla se calcula normal.
 function writeItem(store, key, value) {
+    if (String(key).startsWith(REGENERABLE_KEY_PREFIX)) {
+        writeRegenerableItem(store, key, value);
+        return;
+    }
+
     try {
         store.setItem(key, value);
         return;
@@ -422,6 +549,7 @@ export function removeKey(key) {
     const hadKey = previousValue !== null;
 
     store.removeItem(key);
+    forgetRegenerableEntry(key);
 
     if (hadKey) {
         notifyPersistenceChanged([key], "remove", {
