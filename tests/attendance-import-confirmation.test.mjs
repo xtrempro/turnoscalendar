@@ -158,6 +158,8 @@ test("una proyeccion sin guardado confirmado queda pendiente y se publica al rei
             }
         }),
         recordPerformanceEvent() {},
+        // Diagnostico del origen de las publicaciones (2026-11-30).
+        notePublishOrigin() {},
         publishLinkedWorkerDocs: async () => {},
         console: { warn() {} }
     });

@@ -75,10 +75,10 @@ test("no puede haber dos publicaciones de enlazados a la vez", () => {
 test("dedup por perfil: conserva el enlace mas reciente y retira los duplicados", () => {
   const fn = grab("publishLinkedWorkerDocsNow");
   // Agrupa por perfil eligiendo el mas reciente.
-  assert.match(fn, /const primaryByProfile = new Map\(\)/);
-  assert.match(fn, /workerLinkRecency\(item\.link\) >= workerLinkRecency\(existing\.link\)/);
-  // Retira los docs derivados de los uids duplicados.
-  assert.match(fn, /const duplicates = linkedProfiles\.filter\(item => !primaryUids\.has\(item\.link\.uid\)\)/);
+  // La seleccion vive en serverLinkedDocs.selectPrimaryLinkedProfiles, la
+  // MISMA que usa la verificacion: asi sus firmas se pueden comparar.
+  assert.match(fn, /selectPrimaryLinkedProfiles\(linkedProfiles, workerLinkRecency\)/);
+  assert.match(fn, /duplicates\s*\} = selectPrimaryLinkedProfiles/);
   assert.match(fn, /retireDuplicateWorkerLinkDocs\(item\.link\.uid, workspace\.id\)/);
 
   const retire = grab("retireDuplicateWorkerLinkDocs");
@@ -106,7 +106,7 @@ test("se dispara en el arranque (primer snapshot) y en cada publicacion", () => 
   assert.match(grab("publishHotNow"), /void publishSharedScheduleNow\(\);/);
 });
 
-test("solo se republica a quien cambio, salvo que cambie la compatibilidad", () => {
+test("solo se republica a quien cambio, salvo que cambie la compatibilidad", async () => {
   const fn = grab("publishLinkedWorkerDocsNow");
   // El universo para compatibleWorkerUids sigue siendo TODOS...
   assert.match(fn, /swapCompatibilitySignature\(workspace, primaryProfiles\)/);
@@ -115,8 +115,12 @@ test("solo se republica a quien cambio, salvo que cambie la compatibilidad", () 
   assert.match(fn, /const targets = wanted/);
   assert.match(fn, /documents\.push/);
   assert.match(fn, /targets\.forEach/);
-  // Sin objetivos, o si la compatibilidad cambio, se publica completo.
-  assert.match(fn, /targetNames\?\.size && !compatibilityChanged/);
+  // Sin objetivos, o si la compatibilidad cambio, se publica completo. La
+  // decision vive en linkedDocsSignature.js (probada en
+  // linked-docs-signature.test.mjs) y se compara con la ultima firma CONFIRMADA.
+  assert.match(fn, /linkedDocsPublishScope\(\{[\s\S]{0,120}confirmedSignature: lastSwapCompatibilitySignature/);
+  const firmaModulo = await readFile(new URL("../js/linkedDocsSignature.js", import.meta.url), "utf8");
+  assert.match(firmaModulo, /targetNames\?\.size && !compatibilityChanged/);
 
   // La firma cubre los insumos de canSwapProfiles: si alguno cambia, la lista de
   // compatibles de TODOS queda vieja y hay que republicar entero.
@@ -125,11 +129,13 @@ test("solo se republica a quien cambio, salvo que cambie la compatibilidad", () 
     assert.match(firma, new RegExp(campo), `la firma ignora ${campo}`);
   });
 
-  // Y solo se da por cubierta si la escritura salio bien.
+  // Y solo se da por cubierta si una publicacion completa preparo y envio todo
+  // (el flujo real se ejecuta en linked-docs-publish-flow.test.mjs).
   assert.match(
     fn,
-    /await commitWorkerDocBatches\([\s\S]{0,400}lastSwapCompatibilitySignature = signature/
+    /await commitWorkerDocBatches\([\s\S]{0,800}settlePublishedSignature\(\{/
   );
+  assert.doesNotMatch(fn, /lastSwapCompatibilitySignature = signature/);
 });
 
 test("buildSwapCandidatePayload sigue publicando compatibilidad y la config del 24", () => {

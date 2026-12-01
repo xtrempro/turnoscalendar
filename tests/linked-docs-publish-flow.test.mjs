@@ -1,0 +1,206 @@
+// Ejecuta el flujo REAL de publicacion a los enlazados (publishLinkedWorkerDocsNow
+// y verifyLinkedWorkerDocs, tal como estan en js/workerAppDataSync.js) contra un
+// Firestore falso. Solo datos ficticios.
+//
+// Lo que se prueba (2026-11-30): la firma de compatibilidad se confirma solo
+// cuando una publicacion completa preparo y envio TODOS los documentos y nada
+// cambio mientras tanto; una publicacion que falla, aunque sea parcialmente,
+// deja pendiente la reparacion (la proxima vuelve a ser completa).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import {
+    confirmableVerifiedSignature,
+    linkedDocsPublishScope,
+    settlePublishedSignature
+} from "../js/linkedDocsSignature.js";
+import {
+    selectPrimaryLinkedProfiles,
+    workerLinkRecency,
+    linkedDocChanged,
+    withoutVolatileFields
+} from "../js/serverLinkedDocs.js";
+
+const source = await readFile(new URL("../js/workerAppDataSync.js", import.meta.url), "utf8");
+const start = source.indexOf("function swapCompatibilitySignature(");
+const end = source.indexOf("// API publica: siempre exige perfiles concretos.");
+assert.ok(start > 0 && end > start, "no se encontro el tramo de publicacion");
+const tramo = source.slice(start, end);
+
+const PERSONAS = ["Ana Ficticia", "Bruno Ficticio", "Carla Ficticia"];
+
+function escenario() {
+    const profiles = PERSONAS.map(name => ({ name, estamento: "Tecnico", profession: "TM" }));
+    const links = PERSONAS.map((name, index) => ({ uid: `uid-${index}`, profileName: name }));
+    const rotativas = Object.fromEntries(PERSONAS.map(name => [name, "4to turno"]));
+    const commits = [];
+    const stored = new Map();
+    const control = {
+        failBuildFor: new Set(),
+        failCommit: false,
+        duringCommit: null,
+        duringRead: null,
+        workspace: { id: "unidad-ficticia", name: "Unidad Ficticia" }
+    };
+
+    const context = vm.createContext({
+        console: { warn() {} },
+        syncGeneration: 1,
+        getTurnChangeConfig: () => ({}),
+        getRotativa: name => rotativas[name],
+        getProfiles: () => profiles,
+        getWorkerAppLinkList: () => links,
+        findProfileForLink: (link, list) => list.find(p => p.name === link.profileName) || null,
+        selectPrimaryLinkedProfiles,
+        workerLinkRecency,
+        linkedDocChanged,
+        withoutVolatileFields,
+        confirmableVerifiedSignature,
+        linkedDocsPublishScope,
+        settlePublishedSignature,
+        currentWorkspace: () => control.workspace,
+        normalizeText: value => String(value || "").trim().toLowerCase(),
+        recordPerformanceEvent() {},
+        waitWorkerAppIdle: async () => {},
+        retireDuplicateWorkerLinkDocs: async () => {},
+        buildWorkerMessageDirectoryPayload: (link, profile, _ws, nowISO) => {
+            if (control.failBuildFor.has(profile.name)) throw new Error("perfil roto");
+            return { worker: profile.name, updatedAtISO: nowISO };
+        },
+        buildSwapCandidatePayload: (link, profile, _ws, primary, nowISO) => ({
+            worker: profile.name,
+            compatibleWorkerUids: primary.map(item => item.link.uid).filter(uid => uid !== link.uid),
+            updatedAtISO: nowISO
+        }),
+        computeProfileSchedule: () => ({}),
+        computeProfileScheduleCooperative: async () => ({}),
+        commitWorkerDocBatches: async (documents, workspaceId) => {
+            if (control.duringCommit) control.duringCommit();
+            if (control.failCommit) throw new Error("sin conexion");
+            commits.push(documents.map(d => `${d.collection}/${d.uid}`));
+            documents.forEach(d => stored.set(`${d.collection}/${d.uid}`, d.payload));
+            return documents.length;
+        },
+        getFirebaseServices: async () => ({
+            db: {},
+            firestoreModule: {
+                collection: (_db, ..._path) => _path[_path.length - 1],
+                getDocs: async name => {
+                    if (control.duringRead) control.duringRead();
+                    const docs = [...stored.entries()]
+                        .filter(([key]) => key.startsWith(`${name}/`))
+                        .map(([key, data]) => ({ id: key.split("/")[1], data: () => data }));
+                    return { forEach: fn => docs.forEach(fn) };
+                }
+            }
+        })
+    });
+    vm.runInContext(tramo, context);
+
+    const run = code => vm.runInContext(code, context);
+    return {
+        control,
+        commits,
+        rotativas,
+        run,
+        publish: names => run(`publishLinkedWorkerDocsNow(${names ? `new Set(${JSON.stringify(names)})` : "null"})`),
+        verify: () => run("verifyLinkedWorkerDocs()"),
+        signature: () => run("lastSwapCompatibilitySignature"),
+        lastCommitSize: () => commits.at(-1)?.length ?? 0
+    };
+}
+
+test("una publicacion completa que envia todo confirma la firma y la edicion siguiente va solo al tocado", async () => {
+    const s = escenario();
+    await s.publish(null);
+    assert.equal(s.lastCommitSize(), 6);
+    assert.notEqual(s.signature(), "");
+    await s.publish(["Ana Ficticia"]);
+    assert.deepEqual([...s.commits.at(-1)], ["workerMessageDirectory/uid-0", "workerSwapCandidates/uid-0"]);
+});
+
+test("una publicacion completa con un trabajador que no se pudo preparar no confirma y la siguiente repara a todos", async () => {
+    const s = escenario();
+    s.control.failBuildFor.add("Bruno Ficticio");
+    await s.publish(null);
+    assert.equal(s.lastCommitSize(), 5, "el resto si sale");
+    assert.equal(s.signature(), "");
+    s.control.failBuildFor.clear();
+    await s.publish(["Ana Ficticia"]);
+    assert.equal(s.lastCommitSize(), 6, "sin firma confirmada se publica completo");
+    assert.notEqual(s.signature(), "");
+});
+
+test("si el envio falla no se confirma y la siguiente edicion publica completo", async () => {
+    const s = escenario();
+    s.control.failCommit = true;
+    await s.publish(null);
+    assert.equal(s.signature(), "");
+    s.control.failCommit = false;
+    await s.publish(["Ana Ficticia"]);
+    assert.equal(s.lastCommitSize(), 6);
+});
+
+test("una publicacion DIRIGIDA que falla invalida la firma ya confirmada", async () => {
+    const s = escenario();
+    await s.publish(null);
+    const confirmed = s.signature();
+    assert.notEqual(confirmed, "");
+
+    s.control.failBuildFor.add("Ana Ficticia");
+    await s.publish(["Ana Ficticia"]);
+    assert.equal(s.signature(), "", "el documento de Ana no llego: queda pendiente");
+
+    s.control.failBuildFor.clear();
+    await s.publish(["Bruno Ficticio"]);
+    assert.equal(s.lastCommitSize(), 6, "la reparacion alcanza tambien a Ana");
+
+    s.control.failCommit = true;
+    await s.publish(["Bruno Ficticio"]);
+    assert.equal(s.signature(), "", "un envio dirigido fallido tambien invalida");
+});
+
+test("un cambio real de compatibilidad publica a todos aunque se pida uno", async () => {
+    const s = escenario();
+    await s.publish(null);
+    s.rotativas["Carla Ficticia"] = "Diurno";
+    await s.publish(["Ana Ficticia"]);
+    assert.equal(s.lastCommitSize(), 6);
+});
+
+for (const [nombre, cambio] of [
+    ["otra unidad", s => { s.control.workspace = { id: "otra-unidad", name: "Otra" }; }],
+    ["otra sesion de sincronizacion", s => s.run("syncGeneration++")],
+    ["otra compatibilidad", s => { s.rotativas["Bruno Ficticio"] = "Diurno"; }],
+    ["una reparacion pedida por otra publicacion", s => s.run("invalidateSwapCompatibilitySignature()")]
+]) {
+    test(`si durante el envio cambia ${nombre} no se confirma`, async () => {
+        const s = escenario();
+        s.control.duringCommit = () => { s.control.duringCommit = null; cambio(s); };
+        await s.publish(null);
+        assert.equal(s.signature(), "");
+    });
+
+    test(`si durante la verificacion cambia ${nombre} no se confirma`, async () => {
+        const s = escenario();
+        await s.publish(null);
+        s.run('lastSwapCompatibilitySignature = ""');
+        s.control.duringRead = () => { s.control.duringRead = null; cambio(s); };
+        await s.verify();
+        assert.equal(s.signature(), "");
+    });
+}
+
+test("la verificacion confirma cuando todo lo publicado coincide, y no si falta un trabajador", async () => {
+    const s = escenario();
+    await s.publish(null);
+    s.run('lastSwapCompatibilitySignature = ""');
+    await s.verify();
+    assert.notEqual(s.signature(), "");
+
+    s.run('lastSwapCompatibilitySignature = ""');
+    s.control.failBuildFor.add("Carla Ficticia");
+    await s.verify();
+    assert.equal(s.signature(), "", "Carla no se pudo comparar: no se confirma");
+});

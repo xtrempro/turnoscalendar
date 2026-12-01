@@ -31,6 +31,11 @@ import {
 } from "./firebaseAppState.js";
 import { getActiveWorkspace } from "./workspaces.js";
 import { requireConfirmedStateSave } from "./firebaseStateConfirmation.js";
+import {
+    confirmableVerifiedSignature,
+    linkedDocsPublishScope,
+    settlePublishedSignature
+} from "./linkedDocsSignature.js";
 import { getJSON } from "./persistence.js";
 import {
     getProfiles,
@@ -2696,6 +2701,7 @@ function applyDirtyFromKeys(keys, changes = {}) {
             // Solo se reacciona a cambios de trabajadores ENLAZADOS: si el
             // perfil no usa la PWA, no se gasta ningun recurso en publicarlo.
             dirtyProfileNames.add(result.profileName);
+            notePublishOrigin("cambio-local", [key]);
             const item = linkedByName.get(result.profileName);
             const metadata = buildCalendarChangeEventFromStorageMutation({
                 storageKey: key,
@@ -2809,6 +2815,8 @@ function markDirtyTargetAgain(item) {
     if (item.profileDirty && item.profile?.name) {
         dirtyProfileNames.add(item.profile.name);
     }
+
+    notePublishOrigin("aplazado");
 }
 
 function deferWorkerAppItemIfForeground(item, reason = "foreground-during-publish") {
@@ -2954,6 +2962,7 @@ async function publishHotNow() {
     } catch (error) {
         if (requestGeneration !== syncGeneration) return;
         dirtyNames.forEach(name => dirtyProfileNames.add(name));
+        notePublishOrigin("reintento");
         hotPublishRequested = true;
         hotPublishNeedsLocalStateFlush =
             hotPublishNeedsLocalStateFlush || needsLocalStateFlush;
@@ -3189,6 +3198,96 @@ function swapCompatibilitySignature(workspace, primaryProfiles) {
 }
 
 let lastSwapCompatibilitySignature = "";
+// Cuantas veces una publicacion fallida invalido la firma. Una verificacion o
+// publicacion que empezo antes de una invalidacion ya no puede confirmar.
+let linkedDocsRepairEpoch = 0;
+
+function invalidateSwapCompatibilitySignature() {
+    lastSwapCompatibilitySignature = "";
+    linkedDocsRepairEpoch++;
+}
+
+// ───────── Diagnostico: quien pide publicar a los enlazados ─────────
+// Se acumula desde la ultima publicacion: el ORIGEN (cambio local, evento de
+// calendario, reintento...) y el PREFIJO de las claves que lo provocaron
+// ("data", "clockMarks"...). Nunca el nombre: las claves llevan el del perfil.
+const publishOrigins = new Set();
+const publishKeyPrefixes = new Set();
+
+// Solo se anotan valores de estas LISTAS EXPLICITAS. Que algo "parezca" un nombre
+// de campo no basta: un nombre de pila en minusculas ("ana") pasaba el filtro
+// anterior. Lo que no esta en la lista se anota como "otro".
+const PUBLISH_ORIGIN_NAMES = new Set([
+    "cambio-local",
+    "aplazado",
+    "evento-calendario",
+    "pedido-explicito",
+    "publicacion-inmediata",
+    "reintento",
+    "verificacion-fallida",
+    "reparacion-pendiente"
+]);
+// Claves globales que pueden pedir publicar ademas de GLOBAL_RELEVANT_KEYS
+// (stateKeys de scheduleWorkerAppDataPublish: reloj y comentarios de turno).
+const PUBLISH_EXTRA_STATE_KEYS = new Set([
+    "attendanceMarks",
+    "attendanceMarksImportedAt",
+    "shiftMoves"
+]);
+
+function publishKeyPrefixFor(key) {
+    const text = String(key || "");
+    // Las claves de perfil llevan el nombre DESPUES del prefijo ("data_<nombre>"):
+    // se anota SOLO el prefijo conocido, nunca lo que sigue.
+    const profilePrefix = PROFILE_KEY_PREFIXES.find(prefix => text.startsWith(prefix));
+
+    if (profilePrefix) return profilePrefix.slice(0, -1);
+    if (GLOBAL_RELEVANT_KEYS.has(text) || PUBLISH_EXTRA_STATE_KEYS.has(text)) return text;
+    return "otro";
+}
+
+function notePublishOrigin(origin, keys = []) {
+    if (origin) publishOrigins.add(PUBLISH_ORIGIN_NAMES.has(origin) ? origin : "otro");
+
+    (Array.isArray(keys) ? keys : []).forEach(key => {
+        publishKeyPrefixes.add(publishKeyPrefixFor(key));
+    });
+}
+
+function takePublishOrigins() {
+    const taken = {
+        origins: [...publishOrigins].sort().join(",") || "sin-origen",
+        keyPrefixes: [...publishKeyPrefixes].sort().join(",")
+    };
+
+    publishOrigins.clear();
+    publishKeyPrefixes.clear();
+    return taken;
+}
+
+// La misma firma que calcula publishLinkedWorkerDocsNow, con el mismo universo
+// (un primario por perfil), para que la verificacion pueda confirmarla.
+function currentLinkedSwapSignature(workspace) {
+    const profiles = getProfiles();
+    const linkedProfiles = getWorkerAppLinkList()
+        .map(link => ({ link, profile: findProfileForLink(link, profiles) }))
+        .filter(item => item.profile && item.link?.uid);
+    const { primary } = selectPrimaryLinkedProfiles(
+        linkedProfiles,
+        workerLinkRecency
+    );
+
+    return swapCompatibilitySignature(workspace, primary);
+}
+
+function verificationSnapshot(workspace) {
+    return {
+        workspaceId: workspace?.id || "",
+        generation: syncGeneration,
+        repairs: linkedDocsRepairEpoch,
+        signature: workspace?.id ? currentLinkedSwapSignature(workspace) : ""
+    };
+}
 
 /**
  * Red de reparacion del arranque: comprueba que los documentos livianos que
@@ -3205,11 +3304,37 @@ async function verifyLinkedWorkerDocs() {
     if (!workspace?.id || !getWorkerAppLinkList().length) return;
 
     try {
-        const pending = await pendingLinkedWorkerDocs(workspace);
+        const before = verificationSnapshot(workspace);
+        const {
+            pending,
+            expectedCount,
+            checkedCount,
+            failedCount
+        } = await pendingLinkedWorkerDocs(workspace);
+
+        // Nada pendiente y TODO comprobado: los documentos publicados ya
+        // corresponden a esta compatibilidad. Se confirma su firma para que la
+        // primera edicion de la sesion publique solo al trabajador tocado.
+        const confirmed = pending.length
+            ? ""
+            : confirmableVerifiedSignature({
+                before,
+                after: verificationSnapshot(currentWorkspace()),
+                expectedCount,
+                checkedCount,
+                failedCount,
+                pendingCount: pending.length
+            });
+
+        if (confirmed) lastSwapCompatibilitySignature = confirmed;
 
         recordPerformanceEvent("worker-app:verify-linked-docs", {
             type: "worker-app",
-            pendingCount: pending.length
+            pendingCount: pending.length,
+            expectedCount,
+            checkedCount,
+            failedCount,
+            signatureConfirmed: Boolean(confirmed)
         });
 
         if (!pending.length) return;
@@ -3224,6 +3349,7 @@ async function verifyLinkedWorkerDocs() {
             "No se pudo comprobar los documentos de los enlazados; se republican.",
             error
         );
+        notePublishOrigin("verificacion-fallida");
         void publishLinkedWorkerDocs();
     }
 }
@@ -3241,9 +3367,15 @@ async function buildLinkedWorkerDocsForWorkspace(workspace) {
     );
     const nowISO = new Date().toISOString();
     const documents = [];
+    // Dos documentos por enlazado. Un trabajador que no se pudo armar NO cuenta
+    // como comprobado: sin esto, "0 pendientes" podia esconder documentos que
+    // nunca se compararon.
+    const expectedCount = primary.length * 2;
+    let failedCount = 0;
 
     for (let index = 0; index < primary.length; index++) {
         const item = primary[index];
+        const built = documents.length;
 
         try {
             documents.push({
@@ -3273,6 +3405,7 @@ async function buildLinkedWorkerDocsForWorkspace(workspace) {
                 )
             });
         } catch (error) {
+            failedCount += 2 - (documents.length - built);
             console.warn(
                 "No se pudo preparar la verificacion de un trabajador.",
                 error
@@ -3287,14 +3420,24 @@ async function buildLinkedWorkerDocsForWorkspace(workspace) {
         }
     }
 
-    return documents;
+    return { documents, expectedCount, failedCount };
 }
 
 /** Documentos que el servidor no publico, o publico distinto. */
 async function pendingLinkedWorkerDocs(workspace) {
-    const documents = await buildLinkedWorkerDocsForWorkspace(workspace);
+    const {
+        documents,
+        expectedCount,
+        failedCount
+    } = await buildLinkedWorkerDocsForWorkspace(workspace);
+    const result = pending => ({
+        pending,
+        expectedCount,
+        checkedCount: documents.length,
+        failedCount
+    });
 
-    if (!documents.length) return [];
+    if (!documents.length) return result([]);
 
     const { db, firestoreModule } = await getFirebaseServices();
     const collections = [...new Set(documents.map(item => item.collection))];
@@ -3392,7 +3535,7 @@ async function pendingLinkedWorkerDocs(workspace) {
         });
     }
 
-    return pending;
+    return result(pending);
 }
 
 async function publishLinkedWorkerDocsNow(targetNames = null) {
@@ -3410,28 +3553,33 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
     // Un mismo perfil puede tener mas de un uid enlazado (la persona uso dos
     // cuentas). Se conserva SOLO el enlace mas reciente y se retiran los docs
     // derivados de los demas, para no listar/ofrecer a la persona dos veces.
-    const primaryByProfile = new Map();
-    linkedProfiles.forEach(item => {
-        const key = normalizeText(item.profile.name);
-        const existing = primaryByProfile.get(key);
-
-        if (!existing || workerLinkRecency(item.link) >= workerLinkRecency(existing.link)) {
-            primaryByProfile.set(key, item);
-        }
-    });
-
-    const primaryProfiles = [...primaryByProfile.values()];
-    const primaryUids = new Set(primaryProfiles.map(item => item.link.uid));
-    const duplicates = linkedProfiles.filter(item => !primaryUids.has(item.link.uid));
+    // Misma seleccion que currentLinkedSwapSignature: la firma de la
+    // publicacion y la de la verificacion tienen que poder compararse.
+    const {
+        primary: primaryProfiles,
+        duplicates
+    } = selectPrimaryLinkedProfiles(linkedProfiles, workerLinkRecency);
 
     // El universo de compatibilidad se calcula SIEMPRE con todos (es lo que va
     // dentro de `compatibleWorkerUids`); lo que se acota es a quien se le
     // reescribe el documento.
     const signature = swapCompatibilitySignature(workspace, primaryProfiles);
-    const compatibilityChanged = signature !== lastSwapCompatibilitySignature;
-    const wanted = targetNames?.size && !compatibilityChanged
-        ? new Set([...targetNames].map(normalizeText))
-        : null;
+    const before = {
+        workspaceId: workspace.id,
+        generation: syncGeneration,
+        repairs: linkedDocsRepairEpoch,
+        signature
+    };
+    // Sin objetivos, o si la compatibilidad cambio respecto de la ultima firma
+    // CONFIRMADA (por una publicacion o por la verificacion del arranque), se
+    // publica a todos.
+    const { compatibilityChanged, wanted } = linkedDocsPublishScope({
+        signature,
+        confirmedSignature: lastSwapCompatibilitySignature,
+        targetNames,
+        normalize: normalizeText
+    });
+    const origins = takePublishOrigins();
     const targets = wanted
         ? primaryProfiles.filter(item =>
             wanted.has(normalizeText(item.profile.name))
@@ -3457,7 +3605,11 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
         requestedCount: targetNames?.size || 0,
         unmatchedCount: unmatched.length,
         unmatched: unmatched.slice(0, 5).join(" | "),
-        compatibilityChanged
+        compatibilityChanged,
+        // Diagnostico de los envios (2026-11-30): que pidio publicar y que
+        // claves lo provocaron, solo por su prefijo (sin nombres).
+        origins: origins.origins,
+        keyPrefixes: origins.keyPrefixes
     });
 
     if (!targets.length) return;
@@ -3509,18 +3661,48 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
         }
     });
 
+    const sentEvent = ok => recordPerformanceEvent("worker-app:linked-docs-sent", {
+        type: "worker-app",
+        ok,
+        compatibilityChanged,
+        targetCount: targets.length,
+        documentCount: documents.length,
+        failedCount: targets.length * 2 - documents.length,
+        origins: origins.origins,
+        keyPrefixes: origins.keyPrefixes
+    });
+
+    let sent = false;
+
     try {
         await commitWorkerDocBatches(documents, workspace.id);
-
-        // La firma se da por cubierta solo si la publicacion salio bien. Si
-        // reventa, la proxima corrida vuelve a verla distinta y republica
-        // completo, que es justo lo que hace falta.
-        lastSwapCompatibilitySignature = signature;
+        sent = true;
+        sentEvent(true);
     } catch (error) {
+        sentEvent(false);
         console.warn(
             "No se pudieron publicar los documentos de los enlazados.",
             error
         );
+    }
+
+    // La firma se confirma solo si una publicacion COMPLETA preparo y envio
+    // todo, y nada cambio mientras tanto. Si algo fallo -aunque sea un
+    // trabajador- se invalida: la proxima publicacion vuelve a ser completa.
+    const settled = settlePublishedSignature({
+        before,
+        after: verificationSnapshot(currentWorkspace()),
+        fullPublish: !wanted,
+        expectedCount: targets.length * 2,
+        preparedCount: documents.length,
+        sent
+    });
+
+    if (settled.invalidate) {
+        invalidateSwapCompatibilitySignature();
+        notePublishOrigin("reparacion-pendiente");
+    } else if (settled.confirm) {
+        lastSwapCompatibilitySignature = settled.confirm;
     }
 
     // Los duplicados son raros (una persona con dos cuentas) y llevan
@@ -3543,6 +3725,12 @@ export function scheduleWorkerAppDataPublish(
     const normalizedTargets = normalizeProfileTargets(profileTargets);
 
     normalizedTargets.forEach(name => dirtyProfileNames.add(name));
+    if (normalizedTargets.length) {
+        notePublishOrigin(
+            changeMetadata ? "evento-calendario" : "pedido-explicito",
+            options?.stateKeys || []
+        );
+    }
 
     if (changeMetadata || options?.requiresLocalStateFlush === true) {
         hotPublishNeedsLocalStateFlush = true;
@@ -3606,6 +3794,7 @@ export function scheduleWorkerAppDataPublish(
 export async function publishWorkerAppDataNow(profileTargets = []) {
     normalizeProfileTargets(profileTargets)
         .forEach(name => dirtyProfileNames.add(name));
+    notePublishOrigin("publicacion-inmediata");
 
     await publishHotNow();
 }
