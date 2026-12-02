@@ -15,6 +15,7 @@ import {
     getProfiles,
     getReplacements,
     getRotativa,
+    getTurnChangeConfig,
     isProfileActive,
     isNoCoverageDay,
     getProfessionOptionsForEstamento,
@@ -2101,17 +2102,145 @@ function hheeMotiveWorkers(keyDay, shiftKey) {
     return workers;
 }
 
-// El turno para medir la Brecha: sin quienes vinieron solo por un motivo de
-// HHEE (ver hheeMotiveWorkers).
-function rotaRoster(people, date, shiftKey) {
-    const hheeOnly = hheeMotiveWorkers(
-        key(date.getFullYear(), date.getMonth(), date.getDate()),
-        shiftKey
-    );
+function isThirdShiftProfile(profileName) {
+    return Boolean(profileName) && getRotativa(profileName).type === "3turno";
+}
 
-    return hheeOnly.size
+/**
+ * Quienes ocupan ese turno en nombre de un 3er turno, con el ajuste
+ * "El 3er turno cubre los cupos del 4to turno" apagado.
+ *
+ * El 3er turno no pertenece a ningun grupo: si su rotativa cae en el turno de
+ * un grupo corto, con el ajuste encendido completa el cupo (asi fue siempre).
+ * Apagado, el cupo queda abierto aunque el 3er turno este ahi, y lo mismo vale
+ * para quien lo reemplaza o para su hueco si falta: todos ocupan el lugar del
+ * 3er turno, no el del grupo. Quien vino con el motivo "Completar rotativa de
+ * ..." si cuenta, sea de la rotativa que sea: vino a llenar el cupo.
+ */
+function thirdShiftOccupants(people, keyDay, shiftKey) {
+    const codes = ROTA_SHIFT_CODES[shiftKey];
+    const excluded = new Set();
+
+    if (!codes || !keyDay) return excluded;
+
+    const [year, month, day] = String(keyDay).split("-").map(Number);
+    const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const recordsByWorker = new Map();
+
+    getReplacements().forEach(record => {
+        if (
+            record?.date !== iso ||
+            !record.worker ||
+            !codes.has(String(record.turno || "")) ||
+            !replacementActive(record)
+        ) {
+            return;
+        }
+
+        const list = recordsByWorker.get(record.worker) || [];
+
+        list.push(record);
+        recordsByWorker.set(record.worker, list);
+    });
+
+    people.forEach(item => {
+        const name = item.profile?.name;
+
+        if (!name) return;
+
+        // Hueco de un ausente: ocupa el lugar de quien falta.
+        if (item.type === "replacement-slot") {
+            if (isThirdShiftProfile(name)) excluded.add(item);
+            return;
+        }
+
+        const records = recordsByWorker.get(name) || [];
+
+        // Vino a llenar el cupo: cuenta siempre.
+        if (records.some(record =>
+            /^Completar rotativa de /i.test(String(record.reason || "").trim())
+        )) {
+            return;
+        }
+
+        // De quien es el lugar que ocupa: el suyo o, con un contrato de
+        // reemplazo vigente, el del titular al que reemplaza (el contrato
+        // hereda su rotativa sin dejar registros diarios).
+        const owner = getReplacedProfileForDate(name, keyDay) || name;
+
+        // En el turno por su base (propia o heredada): los registros que
+        // tenga ese dia son respaldo, no lo que lo trae al turno.
+        if (baseTurnoCoversShift(getTurnoBase(name, keyDay), shiftKey)) {
+            if (isThirdShiftProfile(owner)) excluded.add(item);
+            return;
+        }
+
+        // Fuera de su base y sin registros: un cambio de turno o un turno
+        // puesto a mano. Ocupa su propio lugar.
+        if (!records.length) {
+            if (isThirdShiftProfile(owner)) excluded.add(item);
+            return;
+        }
+
+        // Fuera de su base y por registros: solo deja de contar si TODOS
+        // reemplazan a un 3er turno.
+        const fillsGap = records.some(record =>
+            !record.replaced ||
+            !isThirdShiftProfile(record.replaced)
+        );
+
+        if (!fillsGap) excluded.add(item);
+    });
+
+    return excluded;
+}
+
+// Turnos de la base que caen en la Larga o la Noche de un grupo (mismo
+// criterio que ROTA_SHIFT_CODES para los registros).
+function baseTurnoCoversShift(turno, shiftKey) {
+    const value = Number(turno) || TURNO.LIBRE;
+
+    if (shiftKey === "larga") {
+        return value === TURNO.LARGA ||
+            value === TURNO.TURNO24 ||
+            value === TURNO.TURNO18;
+    }
+
+    if (shiftKey === "noche") {
+        return value === TURNO.NOCHE ||
+            value === TURNO.TURNO24 ||
+            value === TURNO.DIURNO_NOCHE ||
+            value === TURNO.TURNO18;
+    }
+
+    return false;
+}
+
+// El turno para medir la Brecha: sin quienes vinieron solo por un motivo de
+// HHEE (ver hheeMotiveWorkers) y, si la unidad lo decide en Ajustes, sin el
+// 3er turno (ver thirdShiftOccupants).
+function rotaRoster(people, date, shiftKey) {
+    const keyDay = key(date.getFullYear(), date.getMonth(), date.getDate());
+    const hheeOnly = hheeMotiveWorkers(keyDay, shiftKey);
+    const roster = hheeOnly.size
         ? people.filter(item => !hheeOnly.has(item.profile?.name))
         : people;
+
+    const config = getTurnChangeConfig();
+
+    if (
+        config.thirdShiftCoversRotaGap ||
+        (config.thirdShiftCoversRotaGapFrom &&
+            localDateISO(date) < config.thirdShiftCoversRotaGapFrom)
+    ) {
+        return roster;
+    }
+
+    const excluded = thirdShiftOccupants(roster, keyDay, shiftKey);
+
+    return excluded.size
+        ? roster.filter(item => !excluded.has(item))
+        : roster;
 }
 
 // `date`: el dia de la casilla. Los grupos se comparan como eran ESE dia (ver

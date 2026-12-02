@@ -1183,6 +1183,13 @@ export const DEFAULT_TURN_CHANGE_CONFIG = {
     // reemplazos y honorarios esta siempre; para el resto lo habilita la unidad,
     // porque quitar un turno de la rotativa base descuenta horas extras.
     allowRemoveShiftButton: false,
+    // Un 3er turno cuya rotativa cae en el turno de un grupo del 4to turno con
+    // cupo disponible: encendido, lo completa (como fue siempre); apagado, el
+    // cupo sigue abierto para agregar a alguien mas.
+    thirdShiftCoversRotaGap: true,
+    // Desde que fecha (AAAA-MM-DD) rige el ajuste apagado. Vacio = todas las
+    // fechas. Sirve para no rehacer la Brecha de meses ya cerrados.
+    thirdShiftCoversRotaGapFrom: "",
     // Jornada corta del 17 de septiembre, 24 y 31 de diciembre. Estos
     // horarios son editables por unidad desde Ajustes del sistema.
     shortDiurnoEndTimeMondayThursday: "12:30",
@@ -1254,6 +1261,12 @@ function normalizeTurnChangeConfig(config = {}) {
             config.allowSplitShiftCoverage === true,
         allowRemoveShiftButton:
             config.allowRemoveShiftButton === true,
+        thirdShiftCoversRotaGap:
+            config.thirdShiftCoversRotaGap !== false,
+        thirdShiftCoversRotaGapFrom:
+            /^\d{4}-\d{2}-\d{2}$/.test(String(config.thirdShiftCoversRotaGapFrom || ""))
+                ? String(config.thirdShiftCoversRotaGapFrom)
+                : "",
         shortDiurnoEndTimeMondayThursday: normalizeTime(
             config.shortDiurnoEndTimeMondayThursday,
             DEFAULT_TURN_CHANGE_CONFIG.shortDiurnoEndTimeMondayThursday

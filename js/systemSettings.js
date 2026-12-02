@@ -617,6 +617,25 @@ function renderShiftRulesPanel() {
                 description: "Muestra el botón QUITAR TURNO en el menú Turnos también para planta y contrata (para reemplazos y honorarios está siempre). Quitar un turno de la rotativa base descuenta sus horas de las horas extras del mes."
             })}
 
+            ${checkboxHTML({
+                id: "settingsThirdShiftCoversRotaGap",
+                checked: config.thirdShiftCoversRotaGap,
+                title: "El 3er turno cubre los cupos del 4to turno",
+                description: "Si un grupo del 4to turno tiene un cupo disponible y un trabajador de 3er turno cae en ese turno por su rotativa, el cupo se da por cubierto. Si se desactiva, el 3er turno igual trabaja y suma a la dotación, pero el cupo queda disponible para agregar a alguien más."
+            })}
+
+            <div class="sx-row">
+                <span class="sx-row__text">
+                    <strong>Desactivado desde</strong>
+                    <small>Fecha desde la que el 3er turno deja de cubrir los cupos (solo si el ajuste anterior está desactivado). En blanco, rige para todas las fechas.</small>
+                </span>
+                <input
+                    id="settingsThirdShiftCoversRotaGapFrom"
+                    type="date"
+                    value="${escapeHTML(config.thirdShiftCoversRotaGapFrom || "")}"
+                >
+            </div>
+
             <div class="sx-row settings-short-diurno-row">
                 <span class="sx-row__text">
                     <strong>Jornada corta en fechas especiales</strong>
@@ -1361,6 +1380,14 @@ function readTurnChangeConfig(backdrop) {
             hasInput("settingsAllowRemoveShiftButton")
                 ? checked("settingsAllowRemoveShiftButton")
                 : fallback.allowRemoveShiftButton,
+        thirdShiftCoversRotaGap:
+            hasInput("settingsThirdShiftCoversRotaGap")
+                ? checked("settingsThirdShiftCoversRotaGap")
+                : fallback.thirdShiftCoversRotaGap,
+        thirdShiftCoversRotaGapFrom:
+            hasInput("settingsThirdShiftCoversRotaGapFrom")
+                ? String(value("settingsThirdShiftCoversRotaGapFrom") || "")
+                : fallback.thirdShiftCoversRotaGapFrom,
         shortDiurnoEndTimeMondayThursday:
             hasInput("settingsShortDiurnoEndTimeMondayThursday")
                 ? value("settingsShortDiurnoEndTimeMondayThursday")
