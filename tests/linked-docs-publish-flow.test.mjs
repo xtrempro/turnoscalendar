@@ -23,7 +23,7 @@ import {
 } from "../js/serverLinkedDocs.js";
 
 const source = await readFile(new URL("../js/workerAppDataSync.js", import.meta.url), "utf8");
-const start = source.indexOf("function swapCompatibilitySignature(");
+const start = source.indexOf("// Se firma el RESULTADO de canSwapProfiles");
 const end = source.indexOf("// API publica: siempre exige perfiles concretos.");
 assert.ok(start > 0 && end > start, "no se encontro el tramo de publicacion");
 const tramo = source.slice(start, end);
@@ -33,7 +33,9 @@ const PERSONAS = ["Ana Ficticia", "Bruno Ficticio", "Carla Ficticia"];
 function escenario() {
     const profiles = PERSONAS.map(name => ({ name, estamento: "Tecnico", profession: "TM" }));
     const links = PERSONAS.map((name, index) => ({ uid: `uid-${index}`, profileName: name }));
-    const rotativas = Object.fromEntries(PERSONAS.map(name => [name, "4to turno"]));
+    // Como el getRotativa REAL: un objeto { type, start }, y se entrega una copia.
+    // Con texto plano no se veia que la firma lo unia como "[object Object]".
+    const rotativas = Object.fromEntries(PERSONAS.map(name => [name, { type: "4turno", start: "2026-01-05" }]));
     const commits = [];
     const stored = new Map();
     const control = {
@@ -58,7 +60,7 @@ function escenario() {
         // La red de la verificacion: si algo revienta, republica a todos.
         publishLinkedWorkerDocs: async () => { control.fullRepublish++; },
         getTurnChangeConfig: () => ({}),
-        getRotativa: name => rotativas[name],
+        getRotativa: name => ({ ...rotativas[name] }),
         getProfiles: () => profiles,
         getWorkerAppLinkList: () => links,
         findProfileForLink: (link, list) => list.find(p => p.name === link.profileName) || null,
@@ -69,6 +71,10 @@ function escenario() {
         confirmableVerifiedSignature,
         linkedDocsPublishScope,
         settlePublishedSignature,
+        // Compatibles: todos con todos. Aqui la firma la mueve la rotativa; el
+        // canSwapProfiles real se prueba en firma-compatibilidad-real.test.mjs.
+        compatibleWorkerUidsFor: (link, _profile, primary) =>
+            primary.map(item => item.link.uid).filter(uid => uid !== link.uid).sort(),
         currentWorkspace: () => control.workspace,
         normalizeText: value => String(value || "").trim().toLowerCase(),
         recordPerformanceEvent() {},
@@ -178,10 +184,20 @@ test("una publicacion DIRIGIDA que falla invalida la firma ya confirmada", async
     assert.equal(s.signature(), "", "un envio dirigido fallido tambien invalida");
 });
 
+test("cambiar SOLO el inicio de la rotativa (misma clase) tambien cuenta como cambio de compatibilidad", async () => {
+    // canSwapProfiles compara la BASE de la rotativa (haveSameBaseRotation), no
+    // solo si es diurno: un inicio distinto puede volver compatibles a dos.
+    const s = escenario();
+    await s.publish(null);
+    s.rotativas["Carla Ficticia"] = { type: "4turno", start: "2026-01-06" };
+    await s.publish(["Ana Ficticia"]);
+    assert.equal(s.lastCommitSize(), 6);
+});
+
 test("un cambio real de compatibilidad publica a todos aunque se pida uno", async () => {
     const s = escenario();
     await s.publish(null);
-    s.rotativas["Carla Ficticia"] = "Diurno";
+    s.rotativas["Carla Ficticia"] = { type: "diurno", start: "2026-01-05" };
     await s.publish(["Ana Ficticia"]);
     assert.equal(s.lastCommitSize(), 6);
 });
@@ -189,7 +205,7 @@ test("un cambio real de compatibilidad publica a todos aunque se pida uno", asyn
 for (const [nombre, cambio] of [
     ["otra unidad", s => { s.control.workspace = { id: "otra-unidad", name: "Otra" }; }],
     ["otra sesion de sincronizacion", s => s.run("syncGeneration++")],
-    ["otra compatibilidad", s => { s.rotativas["Bruno Ficticio"] = "Diurno"; }],
+    ["otra compatibilidad", s => { s.rotativas["Bruno Ficticio"] = { type: "diurno", start: "2026-01-05" }; }],
     ["una reparacion pedida por otra publicacion", s => s.run("invalidateSwapCompatibilitySignature()")]
 ]) {
     test(`si durante el envio cambia ${nombre} no se confirma`, async () => {
@@ -255,7 +271,7 @@ test("si la reparacion falla no confirma y cae en la red (publicacion completa)"
 for (const [nombre, cambio] of [
     ["otra unidad", s => { s.control.workspace = { id: "otra-unidad", name: "Otra" }; }],
     ["otra sesion de sincronizacion", s => s.run("syncGeneration++")],
-    ["otra compatibilidad", s => { s.rotativas["Bruno Ficticio"] = "Diurno"; }],
+    ["otra compatibilidad", s => { s.rotativas["Bruno Ficticio"] = { type: "diurno", start: "2026-01-05" }; }],
     ["una reparacion pedida por otra publicacion", s => s.run("invalidateSwapCompatibilitySignature()")]
 ]) {
     test(`si durante la REPARACION cambia ${nombre} no se confirma`, async () => {

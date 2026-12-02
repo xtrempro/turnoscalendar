@@ -16,6 +16,7 @@ import {
 import {
     buildWorkerMessageDirectoryPayload,
     buildSwapCandidatePayload,
+    compatibleWorkerUidsFor,
     selectPrimaryLinkedProfiles,
     workerLinkRecency,
     linkedDocChanged,
@@ -3185,12 +3186,36 @@ function publishLinkedWorkerDocs(targetNames = null) {
 // calendario es propio, y `canSwapProfiles` solo mira estamento, profesion,
 // rotativa base y la config de cambios. Por eso se publica solo a quien cambio.
 //
-// Pero si cambia alguno de esos insumos -o entra/sale/se renombra un perfil- la
-// lista `compatibleWorkerUids` de TODOS queda vieja. En vez de enumerar los
-// caminos que lo provocan, se firma el insumo y se compara: si la firma cambio,
-// se publica completo. Si aparece un criterio nuevo en `canSwapProfiles`, hay
-// que agregarlo aqui o esa lista se quedara rancia.
-function swapCompatibilitySignature(workspace, primaryProfiles) {
+// Pero si cambia la compatibilidad -o entra/sale/se renombra un perfil- la
+// lista `compatibleWorkerUids` de TODOS queda vieja. Se firma y se compara: si
+// la firma cambio, se publica completo.
+//
+// Se firma el RESULTADO de canSwapProfiles (la lista de compatibles de cada
+// uno), no sus insumos (2026-12-02). Firmar insumos se quedaba corto: la
+// rotativa entraba como "[object Object]", y haveSameBaseRotation depende ademas
+// de baseData_, del estado de reemplazo y, via getTurnoBase, de la fecha de
+// salida y del tipo de contrato por fecha. Un criterio nuevo en canSwapProfiles
+// queda cubierto sin tocar esto.
+
+/** uid -> lista ordenada de compatibles, con la MISMA funcion que el documento. */
+function computeCompatibilityLists(primaryProfiles) {
+    const lists = new Map();
+
+    primaryProfiles.forEach(item => {
+        lists.set(
+            item.link.uid,
+            compatibleWorkerUidsFor(item.link, item.profile, primaryProfiles)
+        );
+    });
+
+    return lists;
+}
+
+function swapCompatibilitySignature(
+    workspace,
+    primaryProfiles,
+    compatibilityLists = computeCompatibilityLists(primaryProfiles)
+) {
     const config = getTurnChangeConfig();
 
     return JSON.stringify([
@@ -3198,15 +3223,17 @@ function swapCompatibilitySignature(workspace, primaryProfiles) {
         config.allowSwaps !== false,
         config.allowTwentyFourHourShifts !== false,
         config.allowInvertedTwentyFourHourShifts !== false,
-        primaryProfiles
+        [...primaryProfiles]
+            .sort((a, b) => String(a.link.uid).localeCompare(String(b.link.uid)))
             .map(item => [
                 item.link.uid,
                 item.profile.name || "",
                 item.profile.estamento || "",
                 item.profile.profession || "",
-                getRotativa(item.profile.name) || ""
-            ].join("|"))
-            .sort()
+                // getRotativa devuelve un OBJETO ({ type, start, ... }).
+                JSON.stringify(getRotativa(item.profile.name) ?? null),
+                compatibilityLists.get(item.link.uid) || []
+            ])
     ]);
 }
 
@@ -3590,7 +3617,14 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
     // El universo de compatibilidad se calcula SIEMPRE con todos (es lo que va
     // dentro de `compatibleWorkerUids`); lo que se acota es a quien se le
     // reescribe el documento.
-    const signature = swapCompatibilitySignature(workspace, primaryProfiles);
+    // Las listas de compatibles se calculan UNA vez: firman la publicacion y
+    // van tal cual en los documentos que se arman abajo.
+    const compatibilityLists = computeCompatibilityLists(primaryProfiles);
+    const signature = swapCompatibilitySignature(
+        workspace,
+        primaryProfiles,
+        compatibilityLists
+    );
     const before = {
         workspaceId: workspace.id,
         generation: syncGeneration,
@@ -3679,7 +3713,8 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
                     // que compatibleWorkerUids no repita a la misma persona.
                     primaryProfiles,
                     new Date().toISOString(),
-                    computeProfileSchedule(item.profile)
+                    computeProfileSchedule(item.profile),
+                    compatibilityLists.get(item.link.uid)
                 )
             });
         } catch (error) {

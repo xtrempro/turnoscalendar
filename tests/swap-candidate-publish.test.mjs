@@ -109,7 +109,10 @@ test("se dispara en el arranque (primer snapshot) y en cada publicacion", () => 
 test("solo se republica a quien cambio, salvo que cambie la compatibilidad", async () => {
   const fn = grab("publishLinkedWorkerDocsNow");
   // El universo para compatibleWorkerUids sigue siendo TODOS...
-  assert.match(fn, /swapCompatibilitySignature\(workspace, primaryProfiles\)/);
+  assert.match(fn, /computeCompatibilityLists\(primaryProfiles\)/);
+  assert.match(fn, /swapCompatibilitySignature\(\s*workspace,\s*primaryProfiles,\s*compatibilityLists\s*\)/);
+  // La lista que se firmo es la que va en el documento.
+  assert.match(fn, /compatibilityLists\.get\(item\.link\.uid\)/);
   assert.match(fn, /payload: buildSwapCandidatePayload\([\s\S]{0,400}primaryProfiles/);
   // ...pero solo se escriben los objetivos.
   assert.match(fn, /const targets = wanted/);
@@ -122,9 +125,12 @@ test("solo se republica a quien cambio, salvo que cambie la compatibilidad", asy
   const firmaModulo = await readFile(new URL("../js/linkedDocsSignature.js", import.meta.url), "utf8");
   assert.match(firmaModulo, /targetNames\?\.size && !compatibilityChanged/);
 
-  // La firma cubre los insumos de canSwapProfiles: si alguno cambia, la lista de
-  // compatibles de TODOS queda vieja y hay que republicar entero.
+  // La firma cubre el RESULTADO de canSwapProfiles (las listas de compatibles),
+  // ademas de la config y los datos del perfil (probado con el motor real en
+  // firma-compatibilidad-real.test.mjs).
   const firma = grab("swapCompatibilitySignature");
+  assert.match(firma, /compatibilityLists\.get\(item\.link\.uid\)/);
+  assert.match(grab("computeCompatibilityLists"), /compatibleWorkerUidsFor\(/);
   ["estamento", "profession", "getRotativa", "allowSwaps"].forEach(campo => {
     assert.match(firma, new RegExp(campo), `la firma ignora ${campo}`);
   });
@@ -141,7 +147,8 @@ test("solo se republica a quien cambio, salvo que cambie la compatibilidad", asy
 test("buildSwapCandidatePayload sigue publicando compatibilidad y la config del 24", () => {
   const fn = grabFrom(compartido, "buildSwapCandidatePayload");
   assert.match(fn, /compatibleWorkerUids/);
-  assert.match(fn, /canSwapProfiles\(profile\.name, item\.profile\.name\)/);
+  assert.match(fn, /compatibleWorkerUidsFor\(link, profile, linkedProfiles\)/);
+  assert.match(grabFrom(compartido, "compatibleWorkerUidsFor"), /canSwapProfiles\(profile\.name, item\.profile\.name\)/);
   assert.match(fn, /allowTwentyFourHourShifts:\s*\n\s*turnChange\.allowTwentyFourHourShifts !== false/);
 });
 

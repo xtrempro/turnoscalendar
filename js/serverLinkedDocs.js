@@ -92,16 +92,13 @@ export function buildWorkerMessageDirectoryPayload(link, profile, workspace, now
     };
 }
 
-export function buildSwapCandidatePayload(
-    link,
-    profile,
-    workspace,
-    linkedProfiles,
-    nowISO,
-    schedule
-) {
-    const resolvedSchedule = schedule;
-    const compatibleWorkerUids = linkedProfiles
+/**
+ * Con quien puede cambiar turno este enlazado: la lista `compatibleWorkerUids`
+ * del documento. Es la UNICA definicion: la usa el documento y la firma de
+ * compatibilidad del navegador (que firma este resultado, no sus insumos).
+ */
+export function compatibleWorkerUidsFor(link, profile, linkedProfiles) {
+    return linkedProfiles
         .filter(item =>
             item.link.uid !== link.uid &&
             item.profile &&
@@ -112,6 +109,23 @@ export function buildSwapCandidatePayload(
         // corridas el comparador ve un cambio donde no lo hay y reescribe el
         // documento. Ordenarlo lo hace estable.
         .sort();
+}
+
+export function buildSwapCandidatePayload(
+    link,
+    profile,
+    workspace,
+    linkedProfiles,
+    nowISO,
+    schedule,
+    // Opcional: la lista ya calculada para esta misma publicacion (el
+    // navegador la calcula para la firma y no la repite).
+    precomputedCompatibleWorkerUids = null
+) {
+    const resolvedSchedule = schedule;
+    const compatibleWorkerUids = Array.isArray(precomputedCompatibleWorkerUids)
+        ? [...precomputedCompatibleWorkerUids]
+        : compatibleWorkerUidsFor(link, profile, linkedProfiles);
     const active = isProfileActive(profile);
     const turnChange = getTurnChangeConfig();
 
