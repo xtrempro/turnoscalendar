@@ -48,7 +48,7 @@ test("publishLinkedWorkerDocs publica directorio de mensajes Y candidato por enl
 // allowed queued writes`. Tienen que viajar agrupados.
 test("los docs de los enlazados se envian por lotes, no de a uno", () => {
   const fn = grab("publishLinkedWorkerDocsNow");
-  assert.match(fn, /await commitWorkerDocBatches\(documents, workspace\.id\)/);
+  assert.match(fn, /await commitWorkerDocBatches\(documentsToSend, workspace\.id\)/);
   assert.doesNotMatch(fn, /await writeWorker/);
 
   const commit = grab("commitWorkerDocBatches");

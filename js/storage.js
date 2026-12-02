@@ -2043,10 +2043,14 @@ function roundCarryHour(value){
 }
 
 export function saveCarry(y, m, data){
-    setJSON(getCarryKey(y, m), {
+    const key = getCarryKey(y, m);
+    const raw = JSON.stringify({
         d: roundCarryHour(data?.d),
         n: roundCarryHour(data?.n)
     });
+    // setRaw no emite cambios si el texto es igual, pero si hace setItem y
+    // cambia la version de cache. No escribir nada para un recalculo identico.
+    if (getRaw(key, null) !== raw) setRaw(key, raw);
 }
 
 export function getCarry(y, m){

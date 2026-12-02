@@ -35,7 +35,7 @@
         "data", "baseData", "blocked", "admin", "legal", "comp", "absences",
         "rotativa", "shift", "shiftAssignmentHistory", "leaveBalances",
         "hourReturns", "hheeReturnTransfers", "baseShiftRemovals", "clockMarks",
-        "gradeHistory", "contractHistory", "carry", "noCoverage", "leaveHold",
+        "gradeHistory", "contractHistory", "noCoverage", "leaveHold",
         // globales
         "replacements", "swaps", "manualHolidays", "turnoColorConfig",
         "turnChangeConfig", "staffing_custom_reminders",
@@ -43,6 +43,8 @@
         "weekly_task_assignment_updated", "gradeHourConfig", "profiles",
         "attendanceMarks", "attendanceMarksImportedAt", "shiftMoves", "otro"
     ]);
+    // Poder leer registros de c33f9e0, donde carry_ aun disparaba publicaciones.
+    const PREFIJOS_HISTORICOS = new Set([...PREFIJOS, "carry"]);
 
     // Estructura de los documentos (js/serverLinkedDocs.js). `true` = hoja;
     // "fechas"/"indices" = mapa cuyas claves son fechas/indices.
@@ -152,9 +154,10 @@
             pedidos: numero(e.requestedCount),
             objetivos: numero(e.targetCount),
             documentos: numero(e.documentCount),
+            sinCambios: numero(e.unchangedCount),
             fallidos: numero(e.failedCount),
             origenes: limpiarTokens(e.origins, ORIGENES),
-            prefijos: limpiarTokens(e.keyPrefixes, PREFIJOS)
+            prefijos: limpiarTokens(e.keyPrefixes, PREFIJOS_HISTORICOS)
         }));
     const diferencias = eventos
         .filter(e => e.label === "worker-app:linked-doc-differences")
@@ -175,6 +178,7 @@
         verificaciones,
         diferencias,
         publicaciones,
+        proyeccionesPedidas: eventos.filter(e => e.label === "worker-app:request-projection").length,
         envios: {
             veces: envios.length,
             documentos: envios.reduce((s, e) => s + e.documentos, 0),

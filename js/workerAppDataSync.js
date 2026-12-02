@@ -166,7 +166,8 @@ const WORKER_APP_PROJECTION_GLOBAL_STATE_KEYS = [
 ];
 
 // Claves de localStorage por-perfil que afectan lo que ve el trabajador. El
-// sufijo tras el prefijo es el nombre del perfil (salvo `carry_<nombre>_<a>_<m>`).
+// sufijo tras el prefijo es el nombre del perfil. carry_ sigue sincronizandose
+// como estado legacy de horas, pero la PWA calcula el arrastre desde los turnos.
 const PROFILE_KEY_PREFIXES = [
     "data_",
     "baseData_",
@@ -185,7 +186,6 @@ const PROFILE_KEY_PREFIXES = [
     "clockMarks_",
     "gradeHistory_",
     "contractHistory_",
-    "carry_",
     // Cubrir un turno (o marcarlo sin cobertura) puede LIBERAR un permiso que
     // estaba en espera: el calendario del trabajador cambia sin que cambie
     // ningun mapa de permisos. Ver js/leaveHold.js.
@@ -2715,6 +2715,9 @@ function applyDirtyFromKeys(keys, changes = {}) {
             // Solo se reacciona a cambios de trabajadores ENLAZADOS: si el
             // perfil no usa la PWA, no se gasta ningun recurso en publicarlo.
             dirtyProfileNames.add(result.profileName);
+            // Tambien el camino de persistencia (sin changeMetadata) tiene que
+            // confirmar el estado antes de pedir la proyeccion al servidor.
+            hotPublishNeedsLocalStateFlush = true;
             notePublishOrigin("cambio-local", [key]);
             const item = linkedByName.get(result.profileName);
             const metadata = buildCalendarChangeEventFromStorageMutation({
@@ -3238,12 +3241,50 @@ function swapCompatibilitySignature(
 }
 
 let lastSwapCompatibilitySignature = "";
+// Recibos breves de envios DIRIGIDOS ya confirmados por Firestore. El turno y
+// su motivo pueden llegar separados por el modal: ambos proyectan, pero los
+// dos documentos livianos suelen ser identicos. Se compara su serializacion
+// canonica, sin marcas de tiempo; nunca se usa como dato de la proyeccion.
+const recentLinkedDocReceipts = new Map();
+const LINKED_DOC_RECEIPT_TTL_MS = 10000;
+
+function linkedDocReceiptKey(workspaceId, item) {
+    return JSON.stringify([workspaceId, item.collection, item.uid]);
+}
+
+function linkedDocReceiptSignature(item) {
+    return JSON.stringify(withoutVolatileFields(item.payload));
+}
+
+function changedLinkedDocuments(workspaceId, documents, fullPublish) {
+    if (fullPublish) {
+        recentLinkedDocReceipts.clear();
+        return documents;
+    }
+    const now = Date.now();
+    for (const [key, receipt] of recentLinkedDocReceipts) {
+        if (now - receipt.at >= LINKED_DOC_RECEIPT_TTL_MS) recentLinkedDocReceipts.delete(key);
+    }
+    return documents.filter(item => {
+        const receipt = recentLinkedDocReceipts.get(linkedDocReceiptKey(workspaceId, item));
+        return !receipt || receipt.signature !== linkedDocReceiptSignature(item);
+    });
+}
+
+function rememberLinkedDocReceipts(workspaceId, documents) {
+    const at = Date.now();
+    documents.forEach(item => recentLinkedDocReceipts.set(
+        linkedDocReceiptKey(workspaceId, item),
+        { at, signature: linkedDocReceiptSignature(item) }
+    ));
+}
 // Cuantas veces una publicacion fallida invalido la firma. Una verificacion o
 // publicacion que empezo antes de una invalidacion ya no puede confirmar.
 let linkedDocsRepairEpoch = 0;
 
 function invalidateSwapCompatibilitySignature() {
     lastSwapCompatibilitySignature = "";
+    recentLinkedDocReceipts.clear();
     linkedDocsRepairEpoch++;
 }
 
@@ -3725,12 +3766,14 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
         }
     });
 
+    const documentsToSend = changedLinkedDocuments(workspace.id, documents, !wanted);
     const sentEvent = ok => recordPerformanceEvent("worker-app:linked-docs-sent", {
         type: "worker-app",
         ok,
         compatibilityChanged,
         targetCount: targets.length,
-        documentCount: documents.length,
+        documentCount: documentsToSend.length,
+        unchangedCount: documents.length - documentsToSend.length,
         failedCount: targets.length * 2 - documents.length,
         origins: origins.origins,
         keyPrefixes: origins.keyPrefixes
@@ -3739,7 +3782,12 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
     let sent = false;
 
     try {
-        await commitWorkerDocBatches(documents, workspace.id);
+        if (documentsToSend.length) {
+            await commitWorkerDocBatches(documentsToSend, workspace.id);
+        }
+        if (wanted && before.generation === syncGeneration && currentWorkspace()?.id === workspace.id) {
+            rememberLinkedDocReceipts(workspace.id, documentsToSend);
+        }
         sent = true;
         sentEvent(true);
     } catch (error) {
@@ -4020,6 +4068,7 @@ export function stopWorkerAppDataSync() {
     }
 
     activeWorkspace = null;
+    recentLinkedDocReceipts.clear();
     setWorkerAppLinks([]);
     workerLinksInitialized = false;
     hotPublishInFlight = false;
