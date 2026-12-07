@@ -1,4 +1,5 @@
 import { isoFromKey, keyFromISO, keyToDate as parseKey } from "./dateUtils.js";
+import { brechaJustification } from "./brechaColumnTitle.js";
 import { stripAccents } from "./stringUtils.js";
 import { escapeHTML } from "./htmlUtils.js";
 import {
@@ -304,6 +305,12 @@ function getSwapDetail(profileName, keyDay, swaps) {
 // El comentario que el supervisor dejo al cubrir un cupo de la Brecha RRHH va
 // junto al motivo en el reporte del trabajador.
 export function withCupoComment(text, record) {
+    // Si su columna del Calendario Mensual tiene nombre, ese nombre es la
+    // justificacion (con el comentario si dice otra cosa).
+    const justification = brechaJustification(record, "");
+
+    if (justification) return justification;
+
     const comment = String(record?.comment || "").trim();
 
     return comment ? `${text} — ${comment}` : text;

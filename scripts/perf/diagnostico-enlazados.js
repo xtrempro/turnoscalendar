@@ -41,7 +41,8 @@
         "turnChangeConfig", "staffing_custom_reminders",
         "weekly_task_assignment_tasks", "weekly_task_assignment_entries",
         "weekly_task_assignment_updated", "gradeHourConfig", "profiles",
-        "attendanceMarks", "attendanceMarksImportedAt", "shiftMoves", "otro"
+        "attendanceMarks", "attendanceMarksImportedAt", "shiftMoves",
+        "monthlyCalendarBrechaTitle", "otro"
     ]);
     // Poder leer registros de c33f9e0, donde carry_ aun disparaba publicaciones.
     const PREFIJOS_HISTORICOS = new Set([...PREFIJOS, "carry"]);

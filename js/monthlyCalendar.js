@@ -72,6 +72,8 @@ import { addAuditLog, AUDIT_CATEGORY } from "./auditLog.js";
 import { openMonthlyMagic } from "./monthlyMagic.js";
 import { getShiftGroupDepartures } from "./shiftHolders.js";
 import { buildMotiveCanon, canonicalMotive, motiveKey, usedExtraMotives } from "./motives.js";
+import { brechaColumnKeysForRecord, isBrechaCupoRecord } from "./brechaColumnTitle.js";
+import { scheduleWorkerAppDataPublish } from "./workerAppDataSync.js";
 
 // Un motivo escrito de varias formas ("APOYO IMAGENOLOGIA -2", "Apoyo
 // Imagenología - 2") es UNO: una columna, una entrada en el "+", un horario
@@ -1969,6 +1971,27 @@ export function brechaColumnTitle(column) {
     return custom || defaultBrechaTitle(column, brechaOccupant(column));
 }
 
+// El nombre de la columna es la justificacion de las HHEE de quien la cubre:
+// sale en el Anexo 2 que arma el servidor para la PWA. Se le vuelve a publicar
+// SOLO a quienes cubrieron esa columna, con la clave ya en Firestore.
+function republishBrechaColumnWorkers(columnKey) {
+    const records = getReplacements();
+    const profiles = getProfiles();
+    const workers = [...new Set(records
+        .filter(isBrechaCupoRecord)
+        .filter(record =>
+            brechaColumnKeysForRecord(record, { records, profiles }).includes(columnKey)
+        )
+        .map(record => record.worker)
+        .filter(Boolean))];
+
+    if (!workers.length) return;
+
+    scheduleWorkerAppDataPublish(undefined, workers, null, {
+        stateKeys: [BRECHA_TITLE_KEY]
+    });
+}
+
 async function editBrechaTitle(slot, index) {
     if (!canEditTarget("calendarPanel") || !lastModel) return;
 
@@ -1996,6 +2019,7 @@ async function editBrechaTitle(slot, index) {
     else delete titles[brechaTitleKey(column)];
 
     setJSON(BRECHA_TITLE_KEY, { ...stored, titles });
+    republishBrechaColumnWorkers(brechaTitleKey(column));
     addAuditLog(
         AUDIT_CATEGORY.CALENDAR,
         "Renombro una columna de la Brecha",

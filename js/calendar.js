@@ -1,4 +1,5 @@
 import { escapeHTML } from "./htmlUtils.js";
+import { brechaJustification } from "./brechaColumnTitle.js";
 import { uniqueMotives } from "./motives.js";
 import { onlyViewIrrelevantStateKeys } from "./stateChangeRelevance.js";
 import { showAlert, showChoice, showConfirm } from "./dialogs.js";
@@ -3199,9 +3200,11 @@ function replacementDetailReasonLabel(replacement = {}) {
     const reason = String(replacement.reason || "").trim();
     const absenceType = String(replacement.absenceType || "").trim();
 
+    // Un cupo de la Brecha se justifica con el nombre de su columna del
+    // Calendario Mensual (brechaColumnTitle.js).
     return replacement.replaced
         ? (absenceType || reason || "Sin detalle")
-        : (reason || absenceType || "Sin detalle");
+        : brechaJustification(replacement, reason || absenceType || "Sin detalle");
 }
 
 function getReplacementDetailRecord(

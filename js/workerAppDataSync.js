@@ -3313,7 +3313,9 @@ const PUBLISH_ORIGIN_NAMES = new Set([
 const PUBLISH_EXTRA_STATE_KEYS = new Set([
     "attendanceMarks",
     "attendanceMarksImportedAt",
-    "shiftMoves"
+    "shiftMoves",
+    // Nombre de las columnas de cupo: justificacion del Anexo 2 (monthlyCalendar).
+    "monthlyCalendarBrechaTitle"
 ]);
 
 function publishKeyPrefixFor(key) {

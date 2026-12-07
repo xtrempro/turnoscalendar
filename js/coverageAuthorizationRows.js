@@ -9,6 +9,7 @@
 // Solo usa modulos que tambien viajan al motor del servidor (storage.js,
 // hoursReport.js, contracts.js): nada del DOM ni del estado de la sesion.
 
+import { brechaJustification } from "./brechaColumnTitle.js";
 import { buildWorkerHheeMonthSummary, buildWorkerReportPreviewHTML } from "./hoursReport.js";
 import {
     getCompensationProfileAt,
@@ -160,7 +161,9 @@ export async function buildCoverageAuthorizationRow(profile, monthDate, options 
         const motives = [...new Set(records
             .map(record => record.replaced
                 ? record.absenceType || "Ausencia"
-                : record.reason || record.absenceType || "")
+                // Un cupo de la Brecha: el nombre de su columna del Calendario
+                // Mensual, si lo tiene (brechaColumnTitle.js).
+                : brechaJustification(record, record.reason || record.absenceType || ""))
             .filter(Boolean))];
         const schedules = [...new Set(records
             .map(coverageSchedule)
