@@ -104,7 +104,7 @@ const SETTINGS_NAV = [
         label: "Turnos y cobertura",
         items: [
             { id: "rotations", label: "Rotativas y turnos", dot: "#0F766E", keywords: "rotativas turnos patron calendario horarios diurno tercer cuarto turno" },
-            { id: "shifts", label: "Reglas de turnos", dot: "#0F766E", keywords: "24 horas invertido diurno post dos funcionarios repartir turno quitar turno boton planta contrata jornada corta salida temprana 17 septiembre 24 diciembre 31 diciembre reloj control" },
+            { id: "shifts", label: "Reglas de turnos", dot: "#0F766E", keywords: "24 horas invertido diurno post dos funcionarios repartir turno quitar turno boton planta contrata jornada corta salida temprana medio administrativo 1/2 adm inhabil asignacion 17 septiembre 24 diciembre 31 diciembre reloj control" },
             { id: "swaps", label: "Cambios de turno", dot: "#0F766E", keywords: "cambios de turno cctt limite mensual tipos" },
             { id: "requests", label: "Reemplazos", dot: "#0F766E", keywords: "reemplazos sugerencias unidades enlazadas profesiones aceptacion caducidad devolucion de tiempo horas" },
             { id: "training", label: "Capacitaciones", dot: "#0F766E", keywords: "capacitaciones capacitacion noche" }
@@ -622,6 +622,13 @@ function renderShiftRulesPanel() {
                 checked: config.thirdShiftCoversRotaGap,
                 title: "El 3er turno cubre los cupos del 4to turno",
                 description: "Si un grupo del 4to turno tiene un cupo disponible y un trabajador de 3er turno cae en ese turno por su rotativa, el cupo se da por cubierto. Si se desactiva, el 3er turno igual trabaja y suma a la dotación, pero el cupo queda disponible para agregar a alguien más."
+            })}
+
+            ${checkboxHTML({
+                id: "settingsAllowHalfAdminOffHoursForShiftAssigned",
+                checked: config.allowHalfAdminOffHoursForShiftAssigned,
+                title: "1/2 administrativo en horario inhábil con asignación de turno",
+                description: "Permite aplicar 1/2 ADM mañana o tarde en fin de semana o feriado a quienes tienen asignación de turno, sobre una Larga de ese día. Si se desactiva, el 1/2 ADM solo se puede aplicar en días hábiles."
             })}
 
             <div class="sx-row">
@@ -1384,6 +1391,10 @@ function readTurnChangeConfig(backdrop) {
             hasInput("settingsThirdShiftCoversRotaGap")
                 ? checked("settingsThirdShiftCoversRotaGap")
                 : fallback.thirdShiftCoversRotaGap,
+        allowHalfAdminOffHoursForShiftAssigned:
+            hasInput("settingsAllowHalfAdminOffHoursForShiftAssigned")
+                ? checked("settingsAllowHalfAdminOffHoursForShiftAssigned")
+                : fallback.allowHalfAdminOffHoursForShiftAssigned,
         thirdShiftCoversRotaGapFrom:
             hasInput("settingsThirdShiftCoversRotaGapFrom")
                 ? String(value("settingsThirdShiftCoversRotaGapFrom") || "")

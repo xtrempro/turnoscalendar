@@ -29,6 +29,7 @@ import {
     getManualLeaveBalances,
     getProfileData,
     getReplacementRequestConfig,
+    getTurnChangeConfig,
     isNoCoverageDay,
     saveManualLeaveBalances,
     setNoCoverageDay,
@@ -58,6 +59,7 @@ import {
     esAusenciaInjustificada,
     getAbsenceType,
     puedeAplicarAdministrativo,
+    puedeAplicarHalfAdministrativoInhabil,
     puedeAplicarAusenciaInjustificada,
     puedeAplicarCompensatorioDesde,
     puedeAplicarLegalDesde,
@@ -657,9 +659,19 @@ export async function aplicarHalfAdministrativo(fecha, tipo="M"){
     const holidays =
         await fetchHolidays(fecha.getFullYear());
 
-    if(!isBusinessDay(fecha, holidays)) return false;
-
     const key = keyFromDate(fecha);
+
+    if (
+        !isBusinessDay(fecha, holidays) &&
+        !puedeAplicarHalfAdministrativoInhabil({
+            allowed:
+                getTurnChangeConfig().allowHalfAdminOffHoursForShiftAssigned === true,
+            shiftAssigned: getShiftAssigned(currentProfile, fecha),
+            turno: getTurnoReal(currentProfile, key)
+        })
+    ) {
+        return false;
+    }
 
     if(admin[key]) return false;
 

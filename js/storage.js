@@ -1190,6 +1190,10 @@ export const DEFAULT_TURN_CHANGE_CONFIG = {
     // Desde que fecha (AAAA-MM-DD) rige el ajuste apagado. Vacio = todas las
     // fechas. Sirve para no rehacer la Brecha de meses ya cerrados.
     thirdShiftCoversRotaGapFrom: "",
+    // 1/2 ADM en dia inhabil (fin de semana o feriado) para quien tiene
+    // asignacion de turno, sobre una Larga. Arranca APAGADO: hasta ahora el
+    // 1/2 ADM exigia siempre dia habil.
+    allowHalfAdminOffHoursForShiftAssigned: false,
     // Jornada corta del 17 de septiembre, 24 y 31 de diciembre. Estos
     // horarios son editables por unidad desde Ajustes del sistema.
     shortDiurnoEndTimeMondayThursday: "12:30",
@@ -1263,6 +1267,8 @@ function normalizeTurnChangeConfig(config = {}) {
             config.allowRemoveShiftButton === true,
         thirdShiftCoversRotaGap:
             config.thirdShiftCoversRotaGap !== false,
+        allowHalfAdminOffHoursForShiftAssigned:
+            config.allowHalfAdminOffHoursForShiftAssigned === true,
         thirdShiftCoversRotaGapFrom:
             /^\d{4}-\d{2}-\d{2}$/.test(String(config.thirdShiftCoversRotaGapFrom || ""))
                 ? String(config.thirdShiftCoversRotaGapFrom)

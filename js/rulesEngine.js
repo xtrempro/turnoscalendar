@@ -497,6 +497,30 @@ export function puedeAplicarAdministrativo(
     return true;
 }
 
+/**
+ * .Se puede aplicar un 1/2 ADM en dia INHABIL (fin de semana o feriado)?
+ *
+ * Solo si la unidad lo habilito en Ajustes, el trabajador tiene asignacion de
+ * turno ese dia y trabaja una Larga (o un 24): el 1/2 ADM parte la jornada
+ * diurna en manana y tarde, y la Noche no se parte.
+ *
+ * El ajuste llega por parametro: este archivo viaja al servidor sin la
+ * configuracion de la unidad.
+ */
+export function puedeAplicarHalfAdministrativoInhabil({
+    allowed = false,
+    shiftAssigned = false,
+    turno = TURNO.LIBRE
+} = {}) {
+    const state = Number(turno) || TURNO.LIBRE;
+
+    return (
+        allowed === true &&
+        Boolean(shiftAssigned) &&
+        (state === TURNO.LARGA || state === TURNO.TURNO24)
+    );
+}
+
 export function puedeAplicarLegalDesde(
     keyDay,
     cantidad,
@@ -1147,8 +1171,17 @@ export function estaBloqueadoModo(
     }
 
     if (selectionMode === "halfadmin") {
+        // Dia inhabil: solo con el ajuste de la unidad y asignacion de turno
+        // (ver puedeAplicarHalfAdministrativoInhabil). Llega por parametro:
+        // este archivo es de reglas puras.
+        const inhabilPermitido = puedeAplicarHalfAdministrativoInhabil({
+            allowed: options.allowHalfAdminOffHours === true,
+            shiftAssigned,
+            turno: state
+        });
+
         return (
-            !isHab ||
+            (!isHab && !inhabilPermitido) ||
             state === 0 ||
             state === 2 ||
             hasHourReturn ||
