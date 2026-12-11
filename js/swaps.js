@@ -13,6 +13,7 @@ import {
     saveSwaps
 } from "./storage.js";
 import { TURNO } from "./constants.js";
+import { turnoPermitidoTras24 } from "./turno24Adjacency.js";
 import { getJSON } from "./persistence.js";
 import { getAbsenceType } from "./rulesEngine.js";
 import {
@@ -765,20 +766,18 @@ function createsForbiddenTwentyFourAdjacency({
         receiverNeighborTurn(receiver, keyDay, 1);
     const isTwentyFour = turno => turno === TURNO.TURNO24;
 
-    // Excepcion habilitable por la unidad: un Diurno puro pegado al dia
-    // siguiente de un 24h. Solo el Diurno; Larga, D+N u otro 24 pegados a un 24
-    // siguen prohibidos siempre. Aplica en las dos direcciones: poner el Diurno
-    // despues del 24, y poner el 24 cuando el dia siguiente ya es Diurno.
-    const permiteDiurnoPost24 =
-        getTurnChangeConfig().allowDiurnoAfterTwentyFour === true;
-    const esDiurno = turno => turno === TURNO.DIURNO;
+    // Excepciones habilitables por la unidad (turno24Adjacency.js): Diurno, o
+    // Larga/D+N, pegados al dia siguiente de un 24h. Otro 24 pegado a un 24
+    // sigue prohibido siempre. Aplican en las dos direcciones: poner el turno
+    // despues del 24, y poner el 24 cuando el dia siguiente ya tiene ese turno.
+    const config = getTurnChangeConfig();
 
     return (
         // Inicio diurno el dia siguiente a un 24h.
         (
             isTwentyFour(previousTurn) &&
             includesDaytimeStart(projected) &&
-            !(permiteDiurnoPost24 && esDiurno(projected))
+            !turnoPermitidoTras24(projected, config)
         ) ||
         // Noche el dia anterior a un 24h.
         (isTwentyFour(nextTurn) && includesNoche(projected)) ||
@@ -789,7 +788,7 @@ function createsForbiddenTwentyFourAdjacency({
                 includesNoche(previousTurn) ||
                 (
                     includesDaytimeStart(nextTurn) &&
-                    !(permiteDiurnoPost24 && esDiurno(nextTurn))
+                    !turnoPermitidoTras24(nextTurn, config)
                 )
             )
         )

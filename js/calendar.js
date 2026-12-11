@@ -12875,6 +12875,10 @@ async function renderCalendarImpl(options = {}) {
                     turnChangeConfig.allowTwentyFourHourShifts,
                 allowInvertedTwentyFourHourShifts:
                     turnChangeConfig.allowInvertedTwentyFourHourShifts,
+                allowDiurnoAfterTwentyFour:
+                    turnChangeConfig.allowDiurnoAfterTwentyFour === true,
+                allowLongAfterTwentyFour:
+                    turnChangeConfig.allowLongAfterTwentyFour === true,
                 allowHalfAdminOffHours:
                     turnChangeConfig.allowHalfAdminOffHoursForShiftAssigned === true
             }

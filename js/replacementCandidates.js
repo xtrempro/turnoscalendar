@@ -55,6 +55,7 @@ import {
 import { rotationPositionLabel } from "./rotationUtils.js";
 import { runCooperativeRange } from "./mainThreadScheduler.js";
 import { TURNO } from "./constants.js";
+import { turnoPermitidoTras24 } from "./turno24Adjacency.js";
 
 // Tope mensual de horas extras DIURNAS. La cobertura automatica no le ofrece un
 // turno a quien quedaria por encima: seria pedirle que acepte algo que despues
@@ -313,20 +314,17 @@ export function preassignmentBlocksReplacementCandidate(
         offsetCalendarKey(keyDay, 1)
     );
     const isTwentyFour = turno => Number(turno) === TURNO.TURNO24;
-    const isPlainDiurno = turno => Number(turno) === TURNO.DIURNO;
-    const diurnoPost24Permitido =
-        config.allowDiurnoAfterTwentyFour === true;
 
     return (
         (isTwentyFour(previous) &&
             replacementTurnIncludesDaytimeStart(projected) &&
-            !(diurnoPost24Permitido && isPlainDiurno(projected))) ||
+            !turnoPermitidoTras24(projected, config)) ||
         (isTwentyFour(next) &&
             replacementTurnIncludesNight(projected)) ||
         (isTwentyFour(projected) &&
             (replacementTurnIncludesNight(previous) ||
                 (replacementTurnIncludesDaytimeStart(next) &&
-                    !(diurnoPost24Permitido && isPlainDiurno(next)))))
+                    !turnoPermitidoTras24(next, config))))
     );
 }
 

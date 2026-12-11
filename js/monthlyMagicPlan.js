@@ -24,6 +24,7 @@
 
 import { TURNO } from "./constants.js";
 import { moveShiftCreatesInvertedTwentyFour } from "./rulesEngine.js";
+import { motivoAdyacencia24 } from "./turno24Adjacency.js";
 
 export const SLOT_TURN = { day: TURNO.LARGA, night: TURNO.NOCHE };
 
@@ -127,6 +128,8 @@ export function orderMovesForApply(moves) {
  *   canMoveSource(name, keyDay) su turno base L/N, sin cambios ni marcajes
  *   dayBlock(name, keyDay)     "" o motivo (permiso, ausencia, marcaje...)
  *   allowInverted              la unidad permite el 24 invertido
+ *   turn24Config               (opcional) { allowDiurnoAfterTwentyFour,
+ *       allowLongAfterTwentyFour }: excepciones de la unidad tras un 24
  *   turnAt(name, keyDay)       turno real del dia (numero)
  *   baseTurn(name, keyDay)
  *   neededTurnFor(absentName, keyDay)
@@ -194,6 +197,18 @@ export async function planMonth(model, deps) {
 
         return moveShiftCreatesInvertedTwentyFour(turn, around(-1), around(1));
     };
+    // Pegado a un 24 (Larga el dia siguiente, Noche el dia anterior), con el
+    // calendario CON el plan: la misma regla que aplica "Mover turno" al
+    // ejecutarlo, para no proponer movimientos que despues se rechazan.
+    const adjacent24 = (name, keyDay, turn, freedKey = "") => {
+        const around = offset => {
+            const key = offsetKey(keyDay, offset);
+
+            return key === freedKey ? TURNO.LIBRE : turnAt(name, key);
+        };
+
+        return Boolean(motivoAdyacencia24(turn, around(-1), around(1), deps.turn24Config || {}));
+    };
     const cellCount = (keyDay, slot) => count.get(cellId(keyDay, slot)) || 0;
     const bump = (keyDay, slot, delta) => count.set(cellId(keyDay, slot), cellCount(keyDay, slot) + delta);
     // El ausente sin cubrir de ese turno que quedaria cubierto con `turn`.
@@ -234,6 +249,7 @@ export async function planMonth(model, deps) {
                 const isInverted = inverted(name, targetKey, destinationTurn, sourceKey);
 
                 if (isInverted && !deps.allowInverted) continue;
+                if (adjacent24(name, targetKey, destinationTurn, sourceKey)) continue;
 
                 const backed =
                     (row.gaps?.[targetSlot]?.length || 0) +
@@ -478,10 +494,15 @@ export async function planMonth(model, deps) {
                             hheeD,
                             hhee,
                             overLimit: hheeD + (Number(adding.d) || 0) > deps.diurnalLimit,
-                            inverted: inverted(candidate.name, row.keyDay, turn)
+                            inverted: inverted(candidate.name, row.keyDay, turn),
+                            adjacent24: adjacent24(candidate.name, row.keyDay, turn)
                         };
                     })
-                    .filter(candidate => !candidate.overLimit && (!candidate.inverted || deps.allowInverted))
+                    .filter(candidate =>
+                        !candidate.overLimit &&
+                        !candidate.adjacent24 &&
+                        (!candidate.inverted || deps.allowInverted)
+                    )
                     .sort((a, b) =>
                         Number(a.inverted) - Number(b.inverted) ||
                         // Sin contrato vigente ese dia (reemplazo u honorarios)

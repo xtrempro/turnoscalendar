@@ -22,7 +22,9 @@ import {
     getReportSignatureConfig,
     saveReportSignatureConfig,
     getTurnChangeConfig,
-    saveTurnChangeConfig
+    saveTurnChangeConfig,
+    getProfiles,
+    getShiftAssigned
 } from "./storage.js";
 import {
     getManualHolidays,
@@ -104,7 +106,7 @@ const SETTINGS_NAV = [
         label: "Turnos y cobertura",
         items: [
             { id: "rotations", label: "Rotativas y turnos", dot: "#0F766E", keywords: "rotativas turnos patron calendario horarios diurno tercer cuarto turno" },
-            { id: "shifts", label: "Reglas de turnos", dot: "#0F766E", keywords: "24 horas invertido diurno post dos funcionarios repartir turno quitar turno boton planta contrata jornada corta salida temprana medio administrativo 1/2 adm inhabil asignacion 17 septiembre 24 diciembre 31 diciembre reloj control" },
+            { id: "shifts", label: "Reglas de turnos", dot: "#0F766E", keywords: "24 horas invertido diurno post larga d+n despues de 24 sin limite de horas dos funcionarios repartir turno quitar turno boton planta contrata jornada corta salida temprana medio administrativo 1/2 adm inhabil asignacion 17 septiembre 24 diciembre 31 diciembre reloj control" },
             { id: "swaps", label: "Cambios de turno", dot: "#0F766E", keywords: "cambios de turno cctt limite mensual tipos" },
             { id: "requests", label: "Reemplazos", dot: "#0F766E", keywords: "reemplazos sugerencias unidades enlazadas profesiones aceptacion caducidad devolucion de tiempo horas" },
             { id: "training", label: "Capacitaciones", dot: "#0F766E", keywords: "capacitaciones capacitacion noche" }
@@ -594,6 +596,13 @@ function renderShiftRulesPanel() {
                 checked: config.allowDiurnoAfterTwentyFour,
                 title: "Turno diurno despues de un 24",
                 description: "Habilita un turno Diurno el dia siguiente a un 24h, y permite que un dia de rotativa Diurno llegue a 24h en el calendario. El reporte marca los tres turnos: Larga y Noche en la fila del 24, y el Diurno en la del dia siguiente."
+            }) : ""}
+
+            ${config.allowTwentyFourHourShifts ? checkboxHTML({
+                id: "settingsAllowLongAfterTwentyFour",
+                checked: config.allowLongAfterTwentyFour,
+                title: "Larga o D + N despues de un 24",
+                description: "Habilita una Larga o un D + N (y tambien el Diurno) el dia siguiente a un 24h. Vale al asignar, cubrir, mover y cambiar turnos, tambien desde la aplicacion del trabajador. Otro 24 pegado a un 24 sigue sin permitirse, y si el 24 invertido esta apagado, esa regla sigue impidiendo un turno de dia despues de un 24."
             }) : ""}
 
             ${checkboxHTML({
@@ -1416,6 +1425,13 @@ function readTurnChangeConfig(backdrop) {
                 : hasInput("settingsAllowTwentyFourHourShifts")
                 ? false
                 : fallback.allowDiurnoAfterTwentyFour,
+        // Igual que el anterior: sin turnos 24 el checkbox no existe y se apaga.
+        allowLongAfterTwentyFour:
+            hasInput("settingsAllowLongAfterTwentyFour")
+                ? checked("settingsAllowLongAfterTwentyFour")
+                : hasInput("settingsAllowTwentyFourHourShifts")
+                ? false
+                : fallback.allowLongAfterTwentyFour,
         limitMonthlySwaps:
             hasInput("settingsLimitMonthlySwaps")
                 ? checked("settingsLimitMonthlySwaps")
@@ -2164,10 +2180,17 @@ function bindBackdrop(backdrop) {
                         getReportSignatureConfig()
                     );
 
+                    const halfAdminOffHoursBefore =
+                        getTurnChangeConfig().allowHalfAdminOffHoursForShiftAssigned === true;
+                    const swapRulesBefore =
+                        swapRulesSignature(getTurnChangeConfig());
+
                     saveTurnChangeConfig(
                         turnChangeConfigDraft ||
                         getTurnChangeConfig()
                     );
+                    republishIfHalfAdminOffHoursChanged(halfAdminOffHoursBefore);
+                    republishIfSwapRulesChanged(swapRulesBefore);
                     saveTurnoColorConfig(
                         colorConfigDraft || getTurnoColorConfig()
                     );
@@ -2195,6 +2218,57 @@ function bindBackdrop(backdrop) {
             }
         }
     });
+}
+
+// El ajuste "1/2 ADM en inhábil" viaja en la publicacion de cada trabajador
+// (allowHalfAdminOffHours): la PWA lo usa para dejar pedirlo. Guardar los
+// ajustes no republica a nadie, asi que al cambiarlo se republica SOLO a
+// quienes tienen asignación de turno (a los demas no les cambia nada).
+export function republishIfHalfAdminOffHoursChanged(before) {
+    const after =
+        getTurnChangeConfig().allowHalfAdminOffHoursForShiftAssigned === true;
+
+    if (after === before) return;
+
+    const targets = getProfiles()
+        .map(profile => profile?.name)
+        .filter(name => name && getShiftAssigned(name));
+
+    if (!targets.length) return;
+
+    import("./workerAppDataSync.js")
+        .then(({ scheduleWorkerAppDataPublish }) => {
+            scheduleWorkerAppDataPublish(undefined, targets, null, {
+                stateKeys: ["turnChangeConfig"]
+            });
+        })
+        .catch(error => {
+            console.warn("No se pudo republicar el ajuste de 1/2 ADM", error);
+        });
+}
+
+// Reglas de cambio de turno que viajan en el documento de candidatos de cada
+// enlazado (serverLinkedDocs.buildSwapCandidatePayload) y que la PWA usa para
+// ofrecer o rechazar un cambio.
+export function swapRulesSignature(config = {}) {
+    return JSON.stringify([
+        config.allowSwaps !== false,
+        config.allowTwentyFourHourShifts !== false,
+        config.allowInvertedTwentyFourHourShifts !== false,
+        config.allowLongAfterTwentyFour === true
+    ]);
+}
+
+export function republishIfSwapRulesChanged(before) {
+    if (swapRulesSignature(getTurnChangeConfig()) === before) return;
+
+    import("./workerAppDataSync.js")
+        .then(({ republishLinkedWorkerDocsForTurnChangeConfig }) => {
+            republishLinkedWorkerDocsForTurnChangeConfig();
+        })
+        .catch(error => {
+            console.warn("No se pudieron republicar las reglas de cambio de turno", error);
+        });
 }
 
 export function openSystemSettings(initialTab = activeTab) {

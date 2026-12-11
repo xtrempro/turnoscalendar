@@ -57,6 +57,7 @@ import {
 import { isShiftUncovered } from "./home.js";
 import { IS_TEST_ENVIRONMENT } from "./firebaseConfig.js";
 import { moveShiftCreatesInvertedTwentyFour } from "./rulesEngine.js";
+import { motivoAdyacencia24 } from "./turno24Adjacency.js";
 import { addPreassignment } from "./preassignments.js";
 import { pushHistory } from "./history.js";
 import { addAuditLog, AUDIT_CATEGORY } from "./auditLog.js";
@@ -284,6 +285,7 @@ function browserDeps(holidays, shouldContinue, groupNames = [], month = null) {
             return "";
         },
         allowInverted: getTurnChangeConfig().allowInvertedTwentyFourHourShifts !== false,
+        turn24Config: getTurnChangeConfig(),
         turnAt: (name, keyDay) => Number(getTurnoReal(name, keyDay)) || TURNO.LIBRE,
         baseTurn: (name, keyDay) => Number(getTurnoBase(name, keyDay)) || TURNO.LIBRE,
         neededTurnFor: (name, keyDay) => Number(getReplacementNeededTurn(name, keyDay)) || TURNO.LIBRE,
@@ -664,6 +666,10 @@ export async function coverBlockReason(item, worker, { batch, holidays, countsBa
         moveShiftCreatesInvertedTwentyFour(item.turn, around(-1), around(1))
     ) {
         return `${worker} quedaría en 24 invertido el ${when}.`;
+    }
+
+    if (motivoAdyacencia24(item.turn, around(-1), around(1), getTurnChangeConfig())) {
+        return `${worker} quedaría con un turno pegado a un 24 el ${when}.`;
     }
 
     const reference = item.replaced || item.cupo?.reference || "";

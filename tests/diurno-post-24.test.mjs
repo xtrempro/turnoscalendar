@@ -352,7 +352,7 @@ test("el 24h va al final del ciclo del Diurno, por duracion", async () => {
 
     assert.match(
         source,
-        /TURNO\.DIURNO,\s*\n\s*TURNO\.LARGA,\s*\n\s*\.\.\.\(isHab \? \[TURNO\.DIURNO_NOCHE\] : \[\]\),\s*\n\s*\.\.\.\(\s*\n\s*getTurnChangeConfig\(\)\.allowDiurnoAfterTwentyFour === true/
+        /TURNO\.DIURNO,\s*\n\s*TURNO\.LARGA,\s*\n\s*\.\.\.\(isHab \? \[TURNO\.DIURNO_NOCHE\] : \[\]\),\s*\n\s*\.\.\.\(\s*\n\s*turnoPermitidoTras24\(TURNO\.DIURNO, getTurnChangeConfig\(\)\)/
     );
 });
 

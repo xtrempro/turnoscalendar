@@ -154,6 +154,12 @@ export function buildSwapCandidatePayload(
             turnChange.allowTwentyFourHourShifts !== false,
         allowInvertedTwentyFourHourShifts:
             turnChange.allowInvertedTwentyFourHourShifts !== false,
+        // "Larga o D + N despues de un 24": la PWA lo necesita para no
+        // rechazar la Larga pegada a un 24. Solo viaja ENCENDIDO: asi las
+        // unidades que no lo usan no reescriben ninguno de sus documentos.
+        ...(turnChange.allowLongAfterTwentyFour === true
+            ? { allowLongAfterTwentyFour: true }
+            : {}),
         compatibleWorkerUids,
         blockedDayDates: blockedDatesForProfile(profile.name),
         scheduleStart: resolvedSchedule.start,

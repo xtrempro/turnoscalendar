@@ -10,6 +10,7 @@ import { stripAccents } from "./stringUtils.js";
 
 import { MODO, TURNO } from "./constants.js";
 import { isBusinessDay } from "./calculations.js";
+import { motivoAdyacencia24 } from "./turno24Adjacency.js";
 
 /* ======================================================
    HELPERS
@@ -1022,13 +1023,27 @@ export function moveShiftConfigBlockReason({
     previousTurn = TURNO.LIBRE,
     nextTurn = TURNO.LIBRE,
     allowTwentyFourHourShifts = true,
-    allowInvertedTwentyFourHourShifts = true
+    allowInvertedTwentyFourHourShifts = true,
+    allowDiurnoAfterTwentyFour = false,
+    allowLongAfterTwentyFour = false
 } = {}) {
     if (
         combines24 &&
         allowTwentyFourHourShifts === false
     ) {
         return "La unidad tiene deshabilitada la opcion de turnos 24.";
+    }
+
+    // Pegado a un 24: la misma regla que al asignar (turnEngine.motivoTurno24),
+    // con los vecinos SIN el turno que sale del origen. Faltaba: mover una
+    // Larga junto a una Noche dejaba un 24 pegado a otro 24 (2026-12-10).
+    if (
+        motivoAdyacencia24(projectedTurn, previousTurn, nextTurn, {
+            allowDiurnoAfterTwentyFour,
+            allowLongAfterTwentyFour
+        })
+    ) {
+        return "No se puede dejar un turno pegado a un 24 (una Larga el dia siguiente ni una Noche el dia anterior).";
     }
 
     if (
@@ -1103,7 +1118,11 @@ export function estaBloqueadoModo(
                     allowTwentyFourHourShifts:
                         options.allowTwentyFourHourShifts !== false,
                     allowInvertedTwentyFourHourShifts:
-                        options.allowInvertedTwentyFourHourShifts !== false
+                        options.allowInvertedTwentyFourHourShifts !== false,
+                    allowDiurnoAfterTwentyFour:
+                        options.allowDiurnoAfterTwentyFour === true,
+                    allowLongAfterTwentyFour:
+                        options.allowLongAfterTwentyFour === true
                 })
             );
         }
@@ -1157,7 +1176,11 @@ export function estaBloqueadoModo(
                 allowTwentyFourHourShifts:
                     options.allowTwentyFourHourShifts !== false,
                 allowInvertedTwentyFourHourShifts:
-                    options.allowInvertedTwentyFourHourShifts !== false
+                    options.allowInvertedTwentyFourHourShifts !== false,
+                allowDiurnoAfterTwentyFour:
+                    options.allowDiurnoAfterTwentyFour === true,
+                allowLongAfterTwentyFour:
+                    options.allowLongAfterTwentyFour === true
             })
         ) {
             return true;

@@ -2,6 +2,7 @@ import { isoFromKey } from "./dateUtils.js";
 // js/turnEngine.js
 
 import { TURNO } from "./constants.js";
+import { turnoPermitidoTras24, motivoAdyacencia24 } from "./turno24Adjacency.js";
 
 import {
     getSwaps,
@@ -615,66 +616,10 @@ function motivoTurno24(nombre, key, turno) {
     const anterior = estadoTurno(nombre, offsetKey(key, -1));
     const siguiente = estadoTurno(nombre, offsetKey(key, 1));
 
-    // Excepcion que la unidad habilita a proposito: un Diurno pegado al dia
-    // siguiente de un 24h. Encadena 33 horas (08:00 del dia 1 a las 17:00 del
-    // dia 2), por eso viene apagada. Vale SOLO para el Diurno puro: una Larga,
-    // un D+N u otro 24 pegados a un 24 siguen prohibidos siempre.
-    const diurnoPost24Permitido =
-        config.allowDiurnoAfterTwentyFour === true;
-
-    if (candidate === TURNO.TURNO24) {
-        if (
-            [
-                TURNO.LARGA,
-                TURNO.TURNO24,
-                TURNO.DIURNO,
-                TURNO.DIURNO_NOCHE
-            ].includes(siguiente) &&
-            !(diurnoPost24Permitido && siguiente === TURNO.DIURNO)
-        ) {
-            return siguiente === TURNO.DIURNO
-                ? "diurno-post-24"
-                : "adyacente-24-despues";
-        }
-
-        if (
-            [
-                TURNO.NOCHE,
-                TURNO.TURNO24,
-                TURNO.DIURNO_NOCHE
-            ].includes(anterior)
-        ) {
-            return "adyacente-24-antes";
-        }
-    }
-
-    if (
-        siguiente === TURNO.TURNO24 &&
-        (
-            candidate === TURNO.NOCHE ||
-            candidate === TURNO.TURNO24 ||
-            candidate === TURNO.DIURNO_NOCHE
-        )
-    ) {
-        return "adyacente-24-despues";
-    }
-
-    if (
-        anterior === TURNO.TURNO24 &&
-        (
-            candidate === TURNO.LARGA ||
-            candidate === TURNO.TURNO24 ||
-            candidate === TURNO.DIURNO ||
-            candidate === TURNO.DIURNO_NOCHE
-        ) &&
-        !(diurnoPost24Permitido && candidate === TURNO.DIURNO)
-    ) {
-        return candidate === TURNO.DIURNO
-            ? "diurno-post-24"
-            : "adyacente-24-antes";
-    }
-
-    return "";
+    // Adyacencia a un 24 (y las excepciones que la unidad habilita a proposito:
+    // Diurno, o Larga y D+N, el dia siguiente a un 24). Otro 24 pegado a un 24
+    // sigue prohibido siempre. Ver turno24Adjacency.js.
+    return motivoAdyacencia24(candidate, anterior, siguiente, config);
 }
 
 export function turnoBloqueadoPorTurno24(nombre, key, turno) {
@@ -797,7 +742,7 @@ function baseAllowedTurns(baseTurno, isHab) {
             TURNO.LARGA,
             ...(isHab ? [TURNO.DIURNO_NOCHE] : []),
             ...(
-                getTurnChangeConfig().allowDiurnoAfterTwentyFour === true
+                turnoPermitidoTras24(TURNO.DIURNO, getTurnChangeConfig())
                     ? [TURNO.TURNO24]
                     : []
             )

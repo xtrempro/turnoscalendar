@@ -1173,6 +1173,10 @@ export const DEFAULT_TURN_CHANGE_CONFIG = {
     // una excepcion que la unidad habilita a proposito, no el comportamiento
     // por defecto. Solo tiene sentido con los turnos 24 permitidos.
     allowDiurnoAfterTwentyFour: false,
+    // Larga o D+N el dia siguiente a un 24h (incluye el Diurno). Encadena aun
+    // mas horas que el Diurno, asi que tambien arranca DESACTIVADO y depende de
+    // los turnos 24. Ver turno24Adjacency.js.
+    allowLongAfterTwentyFour: false,
     // Dos funcionarios en un mismo turno: al recortarle la jornada a quien
     // cubre un permiso, el tramo que queda se le puede dar a otro. Arranca
     // DESACTIVADO porque no todas las unidades parten un turno en dos; sin
@@ -1246,7 +1250,16 @@ function normalizeTurnChangeConfig(config = {}) {
         return match ? `${match[1]}:${match[2]}` : fallback;
     };
 
+    // Los campos que este build no conoce se CONSERVAN. Antes se descartaban, y
+    // una pestana abierta con un build anterior que guardaba Ajustes borraba en
+    // silencio cada ajuste nuevo de la unidad (2026-12-10). Esto protege a los
+    // ajustes que se agreguen despues de este build, no a los de antes.
+    const unknownFields = config && typeof config === "object" && !Array.isArray(config)
+        ? config
+        : {};
+
     return {
+        ...unknownFields,
         allowSwaps:
             config.allowSwaps !== false,
         allowDifferentTurnTypes:
@@ -1260,6 +1273,9 @@ function normalizeTurnChangeConfig(config = {}) {
         // activa detras de un ajuste apagado.
         allowDiurnoAfterTwentyFour:
             config.allowDiurnoAfterTwentyFour === true &&
+            config.allowTwentyFourHourShifts !== false,
+        allowLongAfterTwentyFour:
+            config.allowLongAfterTwentyFour === true &&
             config.allowTwentyFourHourShifts !== false,
         allowSplitShiftCoverage:
             config.allowSplitShiftCoverage === true,

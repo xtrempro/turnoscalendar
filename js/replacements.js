@@ -12,10 +12,12 @@ import {
     saveReplacements,
     getReplacementRequests,
     saveReplacementRequests,
-    getReplacementRequestConfig
+    getReplacementRequestConfig,
+    getTurnChangeConfig
 } from "./storage.js";
 import {
     aplicarCambiosTurno,
+    fusionarTurnos,
     getTurnoBase,
     getTurnoProgramado
 } from "./turnEngine.js";
@@ -28,7 +30,8 @@ import {
     restarTurnoCubierto,
     turnoDesdeComponentes,
     turnoExtraSinRespaldo,
-    tieneAusencia
+    tieneAusencia,
+    moveShiftCreatesInvertedTwentyFour
 } from "./rulesEngine.js";
 import { calcExtraHours, calcHours, isBusinessDay } from "./calculations.js";
 import { getCachedHolidays } from "./holidays.js";
@@ -46,7 +49,12 @@ import {
 } from "./auditLog.js";
 import { getWorkerAppLinkForProfile } from "./workerAppLinks.js";
 import { releaseLeaveHoldsForCoverage } from "./leaveHold.js";
-import { getPreassignments, removePreassignment } from "./preassignments.js";
+import {
+    getPreassignments,
+    getPreassignmentTurnForWorker,
+    removePreassignment
+} from "./preassignments.js";
+import { motivoAdyacencia24 } from "./turno24Adjacency.js";
 import { isHonorariaProfile } from "./contracts.js";
 import {
     coverageGapsFromRecords,
@@ -1153,11 +1161,71 @@ export function preassignmentTurn(turno) {
         : TURNO.LIBRE;
 }
 
+/**
+ * Puede confirmarse la reserva sin romper las reglas de 24 de la unidad?
+ * Devuelve "" o el motivo.
+ *
+ * La reserva se valido al crearla, pero entre medio el calendario pudo cambiar:
+ * la edicion directa no mira las reservas, asi que se podia poner un 24 el dia
+ * antes de un 24 preasignado y despues confirmarlo (2026-12-10). Se mira el
+ * estado COMPROMETIDO -real mas reservas-, el mismo que usa el cuadro de
+ * reemplazos; la reserva que se confirma ya esta dentro de su propio dia.
+ */
+export function preassignmentConfirmBlockReason(record) {
+    const keyDay = keyFromISO(record?.date);
+    const worker = record?.worker;
+
+    if (!keyDay || !worker) return "";
+
+    const committed = key => fusionarTurnos(
+        aplicarCambiosTurno(worker, key, getTurnoProgramado(worker, key)),
+        getPreassignmentTurnForWorker(worker, key)
+    );
+    const around = offset => {
+        const date = parseKey(keyDay);
+
+        date.setDate(date.getDate() + offset);
+
+        return committed(`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`);
+    };
+    const projected = committed(keyDay);
+    const previous = around(-1);
+    const next = around(1);
+    const config = getTurnChangeConfig();
+
+    if (config.allowTwentyFourHourShifts === false && Number(projected) === TURNO.TURNO24) {
+        return `${worker} quedaria con un 24 y la unidad no permite turnos de 24h.`;
+    }
+
+    if (motivoAdyacencia24(projected, previous, next, config)) {
+        return `${worker} quedaria con un turno pegado a un 24 (una Larga el dia siguiente o una Noche el dia anterior).`;
+    }
+
+    if (
+        config.allowInvertedTwentyFourHourShifts === false &&
+        moveShiftCreatesInvertedTwentyFour(projected, previous, next)
+    ) {
+        return `${worker} quedaria en 24 invertido.`;
+    }
+
+    return "";
+}
+
 export function confirmPreassignment(preassignment) {
     const record = preassignment || {};
     const keyDay = keyFromISO(record.date);
 
     if (!record.id || !keyDay || !record.worker) return false;
+
+    const blockReason = preassignmentConfirmBlockReason(record);
+
+    if (blockReason) {
+        if (typeof window !== "undefined" && typeof window.alert === "function") {
+            window.alert(`No se puede confirmar la preasignacion: ${blockReason}`);
+        }
+
+        return false;
+    }
 
     if (typeof window !== "undefined" &&
         typeof window.pushUndoState === "function") {

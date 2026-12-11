@@ -142,3 +142,22 @@ test("el ajuste esta en Reglas de turnos y el calendario lo pasa", async () => {
     assert.match(settings, /allowHalfAdminOffHoursForShiftAssigned:\s*\n\s*hasInput\("settingsAllowHalfAdminOffHoursForShiftAssigned"\)/);
     assert.match(calendar, /allowHalfAdminOffHours:\s*\n\s*turnChangeConfig\.allowHalfAdminOffHoursForShiftAssigned === true/);
 });
+
+test("la publicacion del trabajador lleva el ajuste (servidor y cliente)", async () => {
+    const read = name => readFile(new URL(`../js/${name}`, import.meta.url), "utf8");
+    const engine = await read("serverEngine.js");
+    const client = await read("workerAppDataSync.js");
+    const wiring = /allowHalfAdminOffHours:\s*\n\s*getTurnChangeConfig\(\)\.allowHalfAdminOffHoursForShiftAssigned === true/;
+
+    assert.match(engine, wiring);
+    assert.match(client, wiring);
+});
+
+test("cambiar el ajuste republica solo a quienes tienen asignacion de turno", async () => {
+    const settings = await readFile(new URL("../js/systemSettings.js", import.meta.url), "utf8");
+
+    assert.match(settings, /republishIfHalfAdminOffHoursChanged\(halfAdminOffHoursBefore\)/);
+    assert.match(settings, /if \(after === before\) return;/);
+    assert.match(settings, /\.filter\(name => name && getShiftAssigned\(name\)\)/);
+    assert.match(settings, /stateKeys: \["turnChangeConfig"\]/);
+});

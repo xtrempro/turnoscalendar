@@ -1180,6 +1180,10 @@ export async function buildFullProjection(
         },
         rotativa: buildPortableRotativa(getRotativa(profile.name)),
         shiftAssigned: Boolean(getShiftAssigned(profile.name)),
+        // Ajuste de la unidad: 1/2 ADM en dia inhábil para quien tiene
+        // asignación de turno. La PWA lo usa para dejar pedirlo.
+        allowHalfAdminOffHours:
+            getTurnChangeConfig().allowHalfAdminOffHoursForShiftAssigned === true,
         holidays: collectHolidayDates([
             baseYear - 1, baseYear, baseYear + 1, baseYear + 2
         ]),

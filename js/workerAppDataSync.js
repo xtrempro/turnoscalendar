@@ -1870,6 +1870,9 @@ async function buildWorkerAppPayload(
                 },
                 rotativa: buildPortableRotativa(getRotativa(profile.name)),
                 shiftAssigned: Boolean(getShiftAssigned(profile.name)),
+                // Igual que serverEngine.js: 1/2 ADM en dia inhábil.
+                allowHalfAdminOffHours:
+                    getTurnChangeConfig().allowHalfAdminOffHoursForShiftAssigned === true,
                 baseVersion: WORKER_APP_BASE_VERSION,
                 contractProfileVersion: WORKER_APP_CONTRACT_PROFILE_VERSION,
                 // Serializado a string: bajo setDoc({merge:true}) un string se reemplaza
@@ -3226,6 +3229,9 @@ function swapCompatibilitySignature(
         config.allowSwaps !== false,
         config.allowTwentyFourHourShifts !== false,
         config.allowInvertedTwentyFourHourShifts !== false,
+        // Solo cuando esta encendido, para que la firma de las unidades que no
+        // lo usan quede identica a la de antes (sin republicar a todos).
+        ...(config.allowLongAfterTwentyFour === true ? ["longAfter24"] : []),
         [...primaryProfiles]
             .sort((a, b) => String(a.link.uid).localeCompare(String(b.link.uid)))
             .map(item => [
@@ -3827,6 +3833,19 @@ async function publishLinkedWorkerDocsNow(targetNames = null) {
 }
 
 // API publica: siempre exige perfiles concretos.
+
+// Las reglas de cambio de turno de la unidad (permitir cambios, 24, 24
+// invertido, Larga tras un 24) viajan en el documento de candidatos de CADA
+// enlazado y en su firma. Guardar los ajustes no edita ningun turno, asi que
+// nada publicaba: la PWA seguia con las reglas viejas hasta la proxima edicion
+// o el proximo arranque. Se publica completo; los documentos que no cambiaron
+// no se escriben (linkedDocChanged).
+export function republishLinkedWorkerDocsForTurnChangeConfig() {
+    if (!activeWorkspace?.id || !getWorkerAppLinkList().length) return;
+
+    notePublishOrigin("pedido-explicito", ["turnChangeConfig"]);
+    void publishLinkedWorkerDocs();
+}
 
 export function scheduleWorkerAppDataPublish(
     delay = HOT_PUBLISH_DELAY_MS,

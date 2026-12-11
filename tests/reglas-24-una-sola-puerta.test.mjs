@@ -25,6 +25,10 @@ const motor = (await readFile(
     new URL("../js/turnEngine.js", import.meta.url),
     "utf8"
 )).replace(/\r\n/g, "\n");
+const adyacencia = await readFile(
+    new URL("../js/turno24Adjacency.js", import.meta.url),
+    "utf8"
+);
 
 test("la puerta unica esta exportada", () => {
     assert.match(
@@ -70,9 +74,12 @@ test("el motivo distingue 24 normal, diurno post 24 y adyacencias", () => {
     const cuerpo = motor.slice(start, end);
 
     assert.match(cuerpo, /return "24";/);
-    assert.match(cuerpo, /"diurno-post-24"/);
-    assert.match(cuerpo, /"adyacente-24-antes"/);
-    assert.match(cuerpo, /"adyacente-24-despues"/);
+    // La adyacencia vive en turno24Adjacency.js (la comparten "Mover turno",
+    // la ayuda del mes y confirmar una preasignacion).
+    assert.match(cuerpo, /return motivoAdyacencia24\(candidate, anterior, siguiente, config\);/);
+    assert.match(adyacencia, /"diurno-post-24"/);
+    assert.match(adyacencia, /"adyacente-24-antes"/);
+    assert.match(adyacencia, /"adyacente-24-despues"/);
 });
 
 test("la mitad invertida NO se exporta", () => {

@@ -10922,7 +10922,11 @@ function shiftMoveDayBlockReason(
             allowTwentyFourHourShifts:
                 config.allowTwentyFourHourShifts,
             allowInvertedTwentyFourHourShifts:
-                config.allowInvertedTwentyFourHourShifts
+                config.allowInvertedTwentyFourHourShifts,
+            allowDiurnoAfterTwentyFour:
+                config.allowDiurnoAfterTwentyFour,
+            allowLongAfterTwentyFour:
+                config.allowLongAfterTwentyFour
         });
     }
 
@@ -10945,7 +10949,11 @@ function shiftMoveDayBlockReason(
         allowTwentyFourHourShifts:
             config.allowTwentyFourHourShifts,
         allowInvertedTwentyFourHourShifts:
-            config.allowInvertedTwentyFourHourShifts
+            config.allowInvertedTwentyFourHourShifts,
+        allowDiurnoAfterTwentyFour:
+            config.allowDiurnoAfterTwentyFour,
+        allowLongAfterTwentyFour:
+            config.allowLongAfterTwentyFour
     });
 
     if (configBlockReason) {
