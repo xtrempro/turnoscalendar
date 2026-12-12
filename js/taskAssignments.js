@@ -50,6 +50,7 @@ import {
     diffWeekAssignments
 } from "./taskAssignmentAudit.js";
 import { getActiveWorkspace } from "./workspaces.js";
+import { specialLeaveLabel } from "./specialLeave.js";
 
 const TASKS_KEY = "weekly_task_assignment_tasks";
 const ASSIGNMENTS_KEY = "weekly_task_assignment_entries";
@@ -1092,7 +1093,8 @@ function readMap(prefix, profileName) {
     return getJSON(`${prefix}_${profileName}`, {});
 }
 
-function absenceLabelForType(type) {
+function absenceLabelForType(type, absence = null) {
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (type === "license") return "Licencia M\u00e9dica";
     if (type === "professional_license") return "LM Profesional";
     if (type === "union_leave") return "Permiso Gremial";
@@ -1116,7 +1118,7 @@ function absenceDetail(profileName, keyDay) {
     if (legal[keyDay]) return "F. Legal";
     if (comp[keyDay]) return "F. Compensatorio";
     if (absences[keyDay]) {
-        return absenceLabelForType(getAbsenceType(absences[keyDay]));
+        return absenceLabelForType(getAbsenceType(absences[keyDay]), absences[keyDay]);
     }
     if (getHourReturn(profileName, keyDay)) {
         return "Devolucion de Hora";

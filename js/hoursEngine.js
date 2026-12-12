@@ -331,7 +331,8 @@ function getReplacementBusinessCoverage(keyDay, maps) {
     return (
         absenceType === "license" ||
         absenceType === "professional_license" ||
-        absenceType === "union_leave"
+        absenceType === "union_leave" ||
+        absenceType === "special_leave"
     )
         ? 1
         : 0;

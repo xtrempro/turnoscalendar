@@ -42,6 +42,8 @@ const EXACT_KEY_MODULES = new Map([
     ["cupoCoverReasonPresets", "turnos"],
     // Motivos predefinidos del comentario al mover un turno base.
     ["shiftMoveCommentPresets", "turnos"],
+    // Nombres guardados del Permiso Especial ("Permiso Maternal"...).
+    ["specialLeaveNamePresets", "turnos"],
     // Ayuda para cubrir: cambios Diurno -> grupo descartados por mes.
     ["magicDismissedRotations", "turnos"],
     ["turnoColorConfig", "turnos"],

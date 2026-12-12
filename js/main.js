@@ -228,7 +228,8 @@ import {
     updateVisibleCalendarDays,
     getLeaveRecordDocumentButtons,
     openLeaveRecordDocuments,
-    openShiftMoveCommentDialog
+    openShiftMoveCommentDialog,
+    openSpecialLeaveDetailDialog
 } from "./calendar.js";
 import {
     getAppFilters,
@@ -399,6 +400,7 @@ import {
     isAnnexMonthCandidate,
     isCoverageAuthorizationCandidate
 } from "./coverageAuthorizationRows.js";
+import { specialLeaveDetail, specialLeaveLabel } from "./specialLeave.js";
 import {
     computeHoursValidationBase,
     crossHoursValidationRows,
@@ -2872,14 +2874,38 @@ function getReplacementLeaveOptionsForProfile(profileName) {
         .filter(type => type !== "legal" && type !== "comp");
 
     absenceTypes.forEach(type => {
-        options.push(...groupReplacementLeaveKeys({
-            profileName: profile.name,
-            type,
-            label: REPLACEMENT_CONTRACT_LEAVE_TYPES[type],
-            keys: Object.keys(absences).filter(key =>
-                normalizeReplacementAbsenceType(absences[key]) === type
-            )
-        }));
+        const keys = Object.keys(absences).filter(key =>
+            normalizeReplacementAbsenceType(absences[key]) === type
+        );
+
+        if (type !== "special_leave") {
+            options.push(...groupReplacementLeaveKeys({
+                profileName: profile.name,
+                type,
+                label: REPLACEMENT_CONTRACT_LEAVE_TYPES[type],
+                keys
+            }));
+            return;
+        }
+
+        // Permiso Especial: se separa por nombre ANTES de agrupar fechas
+        // seguidas, y cada opcion lleva su nombre ("Permiso Maternal").
+        const byDetail = new Map();
+
+        keys.forEach(key => {
+            const detail = specialLeaveDetail(absences[key]);
+
+            if (!byDetail.has(detail)) byDetail.set(detail, []);
+            byDetail.get(detail).push(key);
+        });
+        byDetail.forEach(detailKeys => {
+            options.push(...groupReplacementLeaveKeys({
+                profileName: profile.name,
+                type,
+                label: specialLeaveLabel(absences[detailKeys[0]]),
+                keys: detailKeys
+            }));
+        });
     });
 
     return options
@@ -7027,6 +7053,7 @@ function renderLeaveActionLabels() {
             DOM.unionLeaveBtn.classList.add("hidden");
         }
         DOM.unpaidLeaveBtn.disabled = true;
+        if (DOM.specialLeaveBtn) DOM.specialLeaveBtn.disabled = true;
         DOM.hoursReturnBtn.disabled = true;
         DOM.unjustifiedAbsenceBtn.disabled = true;
         DOM.clockMarkBtn.disabled = true;
@@ -7095,6 +7122,7 @@ function renderLeaveActionLabels() {
         DOM.unionLeaveBtn.disabled = !canUseUnionLeave;
     }
     DOM.unpaidLeaveBtn.disabled = blocksLeaveBenefits;
+    if (DOM.specialLeaveBtn) DOM.specialLeaveBtn.disabled = blocksLeaveBenefits;
     DOM.hoursReturnBtn.disabled = blocksLeaveBenefits || saldos.hoursReturn <= 0;
     DOM.unjustifiedAbsenceBtn.disabled = blocksLeaveBenefits;
     DOM.clockMarkBtn.disabled = false;
@@ -7116,6 +7144,7 @@ function syncEditRestrictedControls() {
         DOM.unionLeaveBtn,
         DOM.unpaidLeaveBtn,
         DOM.hoursReturnBtn,
+        DOM.specialLeaveBtn,
         DOM.unjustifiedAbsenceBtn,
         DOM.clockMarkBtn,
         DOM.trainingBtn,
@@ -14605,6 +14634,7 @@ function inactivationAbsenceLabel(absence) {
     if (type === "professional_license") return "LM Profesional";
     if (type === "union_leave") return "P. Gremial";
     if (type === "unpaid_leave") return "Sin Goce";
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (esAusenciaInjustificada(absence)) return "Ausencia";
 
     return "Licencia";
@@ -18798,6 +18828,10 @@ if (DOM.unionLeaveBtn) {
 DOM.unpaidLeaveBtn.onclick =
     () => activarSelectorLicencia("unpaid_leave");
 DOM.hoursReturnBtn.onclick = activarSelectorDevolucionHoras;
+if (DOM.specialLeaveBtn) {
+    DOM.specialLeaveBtn.onclick =
+        () => activarSelectorLicencia("special_leave");
+}
 DOM.unjustifiedAbsenceBtn.onclick =
     activarSelectorAusenciaInjustificada;
 DOM.clockMarkBtn.onclick = activarSelectorMarcajeReloj;
@@ -18960,18 +18994,34 @@ setCalendarSelectionHandler(async ({ cell: celda, date: fecha }) => {
     }
 
     if (selectionMode === "license") {
+        // Permiso Especial: primero su nombre, que es lo que lo identifica en
+        // el calendario y los reportes. Cancelar no aplica nada y deja el modo
+        // activo para elegir otra fecha.
+        let specialDetail = "";
+
+        if (licenseType === "special_leave") {
+            specialDetail = await openSpecialLeaveDetailDialog({
+                profile: getCurrentProfile(),
+                startLabel: fecha.toLocaleDateString("es-CL"),
+                amount: licenseCantidad
+            });
+
+            if (!specialDetail) return;
+        }
+
         const aplicado = await aplicarLicencia(
             fecha,
             licenseCantidad,
             licenseType,
             {
-                beforeMutation: () => pushHistory()
+                beforeMutation: () => pushHistory(),
+                ...(specialDetail ? { detail: specialDetail } : {})
             }
         );
 
         if (aplicado === false) {
             alert(
-                "No se pudo aplicar esta ausencia. Licencia M\u00e9dica, LM Profesional y Permiso Gremial solo pueden reemplazarse entre s\u00ed; el Permiso sin Goce no puede superponerse sobre licencias existentes."
+                "No se pudo aplicar esta ausencia. Licencia M\u00e9dica, LM Profesional, Permiso Gremial y Permiso Especial solo pueden reemplazarse entre s\u00ed; el Permiso sin Goce no puede superponerse sobre licencias existentes."
             );
         } else {
             // Se pregunta por el respaldo AQUI, recien aplicada la licencia: es
@@ -19339,6 +19389,7 @@ const LEAVE_CANCELLATION_LABELS = {
     professional_license: "la LM profesional",
     union_leave: "el permiso gremial",
     unpaid_leave: "el permiso sin goce",
+    special_leave: "el permiso especial",
     unjustified_absence: "la ausencia injustificada"
 };
 

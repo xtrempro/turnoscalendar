@@ -439,7 +439,10 @@ export function createLeaveMemoTask({
             profile,
             startKey,
             finalEndKey,
-            amount
+            amount,
+            // Dos Permisos Especiales con distinto nombre sobre las mismas
+            // fechas son dos permisos: cada uno pide su propio documento.
+            ...(sourceType === "special_leave" && logId ? [logId] : [])
         ].join(":"),
         profile,
         typeLabel,

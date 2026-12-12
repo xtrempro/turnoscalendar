@@ -1350,6 +1350,7 @@ const LEAVE_OPTIONS = [
     { value: "license", label: "Licencia médica", days: true },
     { value: "professional_license", label: "Licencia médica profesional", days: true },
     { value: "unpaid_leave", label: "Permiso sin goce", days: true },
+    { value: "special_leave", label: "Permiso especial", days: true },
     { value: "unjustified", label: "Ausencia injustificada" }
 ];
 
@@ -1426,7 +1427,7 @@ function dateFromKey(keyDay) {
     return new Date(year, month, day);
 }
 
-async function applyLeave(profileName, option, date, amount) {
+async function applyLeave(profileName, option, date, amount, detail = "") {
     return withProfile(profileName, async () => {
         switch (option.value) {
             case "admin":
@@ -1443,6 +1444,8 @@ async function applyLeave(profileName, option, date, amount) {
             case "professional_license":
             case "unpaid_leave":
                 return aplicarLicencia(date, amount, option.value);
+            case "special_leave":
+                return aplicarLicencia(date, amount, option.value, { detail });
             case "unjustified":
                 return aplicarAusenciaInjustificada(date);
             default:
@@ -1556,6 +1559,20 @@ async function removeWithLeave(person, keyDay) {
         }
     }
 
+    // Permiso Especial: su nombre ("Permiso Maternal"), el mismo cuadro del
+    // calendario. Cancelar no aplica nada.
+    let detail = "";
+
+    if (option.value === "special_leave") {
+        detail = await window.openSpecialLeaveDetailDialog?.({
+            profile: name,
+            startLabel: date.toLocaleDateString("es-CL"),
+            amount
+        }) || "";
+
+        if (!detail) return false;
+    }
+
     pushHistory();
 
     // Los turnos del trabajador que ya estaban sin cubrir en el tramo que puede
@@ -1563,7 +1580,7 @@ async function removeWithLeave(person, keyDay) {
     // de ahi el margen).
     const span = option.days ? Math.ceil(amount) * 3 + 7 : 1;
     const uncoveredBefore = uncoveredDaysFrom(name, date, span);
-    const applied = await applyLeave(name, option, date, amount);
+    const applied = await applyLeave(name, option, date, amount, detail);
 
     if (!applied) {
         await showAlert(

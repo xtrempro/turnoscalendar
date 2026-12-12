@@ -16,7 +16,9 @@ import { getAbsenceType } from "./rulesEngine.js";
 // cursado. Una rotativa nueva no los borra, empiecen cuando empiecen.
 export const PROTECTED_ABSENCE_TYPES = new Set([
     "license",
-    "professional_license"
+    "professional_license",
+    // Permiso Especial (maternal, matrimonio...): se aplica como una licencia.
+    "special_leave"
 ]);
 
 function isNextDayKey(previousKey, key) {

@@ -147,7 +147,8 @@ test("undoAuditLogEntry borra el periodo completo registrado en el LOG", () => {
     );
     assert.match(
         auditLog,
-        /removeAbsenceBlock\(\s*profile,\s*startKey,\s*amount,\s*type,\s*explicitKeys\s*\)/
+        // El ultimo argumento es el nombre del Permiso Especial del registro.
+        /removeAbsenceBlock\(\s*profile,\s*startKey,\s*amount,\s*type,\s*explicitKeys,\s*log\?\.meta\?\.detail\s*\)/
     );
     assert.match(
         auditLog,

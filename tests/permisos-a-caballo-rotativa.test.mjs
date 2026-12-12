@@ -166,12 +166,13 @@ test("cada mapa pedido vuelve con su conjunto, aunque este vacio", () => {
     });
 });
 
-test("las licencias protegidas son exactamente dos", () => {
+test("las ausencias protegidas son exactamente tres", () => {
     // Si alguien agrega un tipo aqui, que sea a proposito: todo lo demas lo
-    // puede rehacer el supervisor.
+    // puede rehacer el supervisor. El Permiso Especial (maternal, matrimonio...)
+    // se aplica como licencia y tampoco se rehace con la rotativa.
     assert.deepEqual(
         [...PROTECTED_ABSENCE_TYPES].sort(),
-        ["license", "professional_license"]
+        ["license", "professional_license", "special_leave"]
     );
 });
 

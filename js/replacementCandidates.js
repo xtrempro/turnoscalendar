@@ -56,6 +56,7 @@ import { rotationPositionLabel } from "./rotationUtils.js";
 import { runCooperativeRange } from "./mainThreadScheduler.js";
 import { TURNO } from "./constants.js";
 import { turnoPermitidoTras24 } from "./turno24Adjacency.js";
+import { specialLeaveLabel } from "./specialLeave.js";
 
 // Tope mensual de horas extras DIURNAS. La cobertura automatica no le ofrece un
 // turno a quien quedaria por encima: seria pedirle que acepte algo que despues
@@ -614,6 +615,10 @@ function absenceReason(profileName, keyDay) {
 
     const absence = getJSON(`absences_${profileName}`, {})[keyDay];
     const type = String(absence?.type || absence || "");
+
+    if (type === "special_leave") {
+        return `Está con ${specialLeaveLabel(absence)} ese día.`;
+    }
 
     return `Está con ${ABSENCE_NAME[type] || "una ausencia"} ese día.`;
 }

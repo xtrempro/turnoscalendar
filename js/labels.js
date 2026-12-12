@@ -27,5 +27,6 @@ export function getLicenseTypeLabel(type) {
     if (type === "professional_license") return "LM Profesional";
     if (type === "union_leave") return "Permiso Gremial";
     if (type === "unpaid_leave") return "Permiso sin Goce";
+    if (type === "special_leave") return "Permiso Especial";
     return "Licencia Médica";
 }

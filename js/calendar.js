@@ -1,6 +1,16 @@
 import { escapeHTML } from "./htmlUtils.js";
 import { brechaJustification } from "./brechaColumnTitle.js";
 import { uniqueMotives } from "./motives.js";
+import {
+    SPECIAL_LEAVE_PRESETS_KEY,
+    normalizeSpecialLeaveDetail,
+    specialLeaveLabel
+} from "./specialLeave.js";
+import {
+    getSpecialLeavePresets,
+    rememberSpecialLeaveDetail,
+    specialLeaveDetailToSave
+} from "./specialLeavePresets.js";
 import { onlyViewIrrelevantStateKeys } from "./stateChangeRelevance.js";
 import { showAlert, showChoice, showConfirm } from "./dialogs.js";
 import {
@@ -4147,7 +4157,9 @@ function leaveTypeForDay(keyDay, admin, legal, comp, absences) {
         : getAbsenceType(absence);
 }
 
-function leaveLabelForType(type) {
+function leaveLabelForType(type, absence = null) {
+    // El Permiso Especial se muestra con su nombre ("Permiso Maternal").
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (type === "admin") return "P. Administrativo";
     if (type === "half_admin_morning") return "1/2 ADM Ma\u00f1ana";
     if (type === "half_admin_afternoon") return "1/2 ADM Tarde";
@@ -4343,7 +4355,7 @@ function leaveApplicationHoverTitle(
         : getCoveringWorkersForShift(profileName, keyDay);
 
     return [
-        leaveLabelForType(type),
+        leaveLabelForType(type, absences?.[keyDay]),
         `Aplicado: ${info?.createdAtLabel || "Sin registro"}`,
         `Usuario: ${actorLabelText(info)}`,
         covering.length ? `Cubre: ${covering.join(", ")}` : ""
@@ -4708,7 +4720,7 @@ function dayDocumentsTarget(profile, keyDay, maps = null) {
 
         return {
             kind: "leave",
-            label: leaveLabelForType(type),
+            label: leaveLabelForType(type, absences?.[keyDay]),
             logId,
             count: getLeaveAttachments(profile, logId).length
         };
@@ -4720,7 +4732,7 @@ function dayDocumentsTarget(profile, keyDay, maps = null) {
     // a que asociar el documento; no se ofrece el boton.
     if (!memo) return null;
 
-    return memoDocumentsTarget(memo, leaveLabelForType(type));
+    return memoDocumentsTarget(memo, leaveLabelForType(type, absences?.[keyDay]));
 }
 
 // El documento vive en el modulo MEMOS, no en el calendario: quien no puede ver
@@ -4865,7 +4877,7 @@ async function openLeaveDetailDialog({
         await hydrateDeferredStateModule("log").catch(() => {});
     }
 
-    const label = leaveLabelForType(type);
+    const label = leaveLabelForType(type, absences?.[keyDay]);
     const reference = leaveAuditReferenceForDay({
         profile,
         keyDay,
@@ -7905,6 +7917,8 @@ async function openReplacementDialog(profileName, keyDay, options = {}) {
 }
 
 window.openReplacementDialog = openReplacementDialog;
+// El Calendario Mensual pide el nombre del Permiso Especial con este mismo cuadro.
+window.openSpecialLeaveDetailDialog = openSpecialLeaveDetailDialog;
 // El Calendario Mensual quita desde aqui un turno extra agregado a mano (un
 // apoyo con motivo), con la misma confirmacion y el mismo guardado.
 window.offerManualExtraRemoval = (profileName, keyDay) =>
@@ -8137,7 +8151,12 @@ function appendManualExtraReasonPreset(textarea, preset) {
 
 function openManualExtraReasonPresetsDialog(
     presetsKey = MANUAL_EXTRA_REASON_PRESETS_KEY,
-    presets = getManualExtraReasonPresets()
+    presets = getManualExtraReasonPresets(),
+    {
+        title = "Motivos predefinidos",
+        hint = "Escribe un motivo por linea. Quedaran disponibles para todos los administradores de este entorno.",
+        saveText = "Guardar motivos"
+    } = {}
 ) {
     return new Promise(resolve => {
         const backdrop = document.createElement("div");
@@ -8151,18 +8170,15 @@ function openManualExtraReasonPresetsDialog(
         backdrop.dataset.manualExtraReasonPresetsDialog = "true";
         backdrop.innerHTML = `
             <section class="turn-change-dialog replacement-dialog" role="dialog" aria-modal="true" aria-labelledby="manualExtraReasonPresetsTitle">
-                <strong id="manualExtraReasonPresetsTitle">Motivos predefinidos</strong>
-                <p>
-                    Escribe un motivo por linea. Quedaran disponibles para todos
-                    los administradores de este entorno.
-                </p>
+                <strong id="manualExtraReasonPresetsTitle">${escapeHTML(title)}</strong>
+                <p>${escapeHTML(hint)}</p>
                 <textarea rows="8" data-manual-reason-preset-list placeholder="Estacion de Trabajo&#10;Apoyo Oncologico">${escapeHTML(presets.join("\n"))}</textarea>
                 <div class="turn-change-dialog__actions">
                     <button class="secondary-button" type="button" data-action="cancel-presets">
                         Cancelar
                     </button>
                     <button class="primary-button" type="button" data-action="save-presets">
-                        Guardar motivos
+                        ${escapeHTML(saveText)}
                     </button>
                 </div>
             </section>
@@ -8360,6 +8376,208 @@ function openNoCoverageReasonDialog(profileName, keyDay) {
         document.addEventListener("keydown", onKeydown, true);
         document.body.appendChild(backdrop);
         textarea?.focus();
+    });
+}
+
+/**
+ * PERMISO ESPECIAL: pide el nombre del permiso antes de aplicarlo ("Permiso
+ * Maternal", "Permiso por Matrimonio"...). Ese nombre es el que aparece en el
+ * calendario, los detalles y los reportes, asi que es obligatorio.
+ *
+ * Los nombres guardados salen como botones y se editan con el lapiz, igual que
+ * los motivos de horas extras. Un nombre nuevo se agrega a la lista si queda
+ * marcada la casilla.
+ *
+ * Resuelve el nombre a guardar, o null si se cancela (no se aplica nada).
+ */
+export function openSpecialLeaveDetailDialog({
+    profile = "",
+    startLabel = "",
+    amount = 0
+} = {}) {
+    return new Promise(resolve => {
+        const backdrop = document.createElement("div");
+        const previousFocus =
+            document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
+        let settled = false;
+
+        const presetsHTML = () => {
+            const presets = getSpecialLeavePresets();
+
+            if (!presets.length) {
+                return `<small data-special-leave-presets-empty>Sin nombres guardados.</small>`;
+            }
+
+            return presets.map(preset => `
+                <button
+                    class="ghost-button"
+                    type="button"
+                    data-special-leave-preset="${escapeHTML(preset)}"
+                >
+                    ${escapeHTML(preset)}
+                </button>
+            `).join("");
+        };
+        const days = Number(amount) || 0;
+        const scope = [
+            profile ? escapeHTML(profile) : "",
+            startLabel ? `desde el ${escapeHTML(startLabel)}` : "",
+            days ? `${days} ${days === 1 ? "día corrido" : "días corridos"}` : ""
+        ].filter(Boolean).join(" · ");
+
+        backdrop.className = "turn-change-dialog-backdrop";
+        backdrop.dataset.specialLeaveDetailDialog = "true";
+        backdrop.innerHTML = `
+            <section class="turn-change-dialog replacement-dialog" role="dialog" aria-modal="true" aria-labelledby="specialLeaveDetailTitle">
+                <strong id="specialLeaveDetailTitle">Permiso Especial</strong>
+                <p>
+                    ${scope ? `${scope}.<br>` : ""}
+                    Escribe el nombre del permiso: así aparecerá en el
+                    calendario y en los detalles de los reportes.
+                </p>
+                <div class="extra-reason-field">
+                    <div class="overtime-backup-subsection__head">
+                        <span>Detalle del permiso</span>
+                        <button
+                            class="icon-button icon-button--small"
+                            type="button"
+                            data-action="edit-special-leave-presets"
+                            title="Editar nombres guardados"
+                            aria-label="Editar nombres guardados"
+                        >
+                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="M12 20h9"></path>
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                            </svg>
+                        </button>
+                    </div>
+                    <input
+                        type="text"
+                        maxlength="120"
+                        data-special-leave-detail
+                        placeholder="Ej: Permiso Maternal"
+                        autocomplete="off"
+                    >
+                    <div class="replacement-dialog-toolbar" data-special-leave-preset-list>
+                        ${presetsHTML()}
+                    </div>
+                    <label class="special-leave-remember">
+                        <input type="checkbox" data-special-leave-remember checked>
+                        <span>Guardar este nombre para usarlo después</span>
+                    </label>
+                    <small class="special-leave-error" data-special-leave-error hidden>Escribe el nombre del permiso.</small>
+                </div>
+                <div class="turn-change-dialog__actions">
+                    <button class="secondary-button" type="button" data-action="cancel">
+                        Cancelar
+                    </button>
+                    <button class="primary-button" type="button" data-action="save">
+                        Aplicar permiso
+                    </button>
+                </div>
+            </section>
+        `;
+
+        const input = backdrop.querySelector("[data-special-leave-detail]");
+        const remember = backdrop.querySelector("[data-special-leave-remember]");
+        const error = backdrop.querySelector("[data-special-leave-error]");
+        const finish = result => {
+            if (settled) return;
+
+            settled = true;
+            document.removeEventListener("keydown", onKeydown, true);
+            backdrop.remove();
+
+            if (previousFocus?.isConnected) {
+                previousFocus.focus();
+            }
+
+            resolve(result);
+        };
+        const submit = () => {
+            const detail = specialLeaveDetailToSave(input?.value);
+
+            if (!normalizeSpecialLeaveDetail(detail)) {
+                if (error) error.hidden = false;
+                input?.focus();
+                return;
+            }
+
+            if (remember?.checked) {
+                rememberSpecialLeaveDetail(detail);
+            }
+
+            finish(detail);
+        };
+
+        function onKeydown(event) {
+            // Mientras el editor de la lista esta abierto, el Escape es suyo.
+            if (document.querySelector("[data-manual-extra-reason-presets-dialog]")) {
+                return;
+            }
+
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                finish(null);
+                return;
+            }
+
+            if (event.key === "Enter" && event.target === input) {
+                event.preventDefault();
+                submit();
+            }
+        }
+
+        backdrop.addEventListener("click", event => {
+            if (event.target === backdrop) {
+                finish(null);
+                return;
+            }
+
+            // Delegado: los botones se vuelven a pintar al editar la lista.
+            const preset = event.target.closest("[data-special-leave-preset]");
+
+            if (!preset || !input) return;
+
+            input.value = preset.dataset.specialLeavePreset;
+            if (error) error.hidden = true;
+            input.focus();
+        });
+        input?.addEventListener("input", () => {
+            if (error) error.hidden = true;
+        });
+        backdrop
+            .querySelector("[data-action='cancel']")
+            ?.addEventListener("click", () => finish(null));
+        backdrop
+            .querySelector("[data-action='save']")
+            ?.addEventListener("click", submit);
+        backdrop
+            .querySelector("[data-action='edit-special-leave-presets']")
+            ?.addEventListener("click", async () => {
+                const saved = await openManualExtraReasonPresetsDialog(
+                    SPECIAL_LEAVE_PRESETS_KEY,
+                    getSpecialLeavePresets(),
+                    {
+                        title: "Nombres de Permiso Especial",
+                        hint: "Escribe un nombre por linea. Quedaran disponibles para todos los administradores de esta unidad.",
+                        saveText: "Guardar nombres"
+                    }
+                );
+
+                if (!saved) return;
+
+                const host = backdrop.querySelector("[data-special-leave-preset-list]");
+
+                if (host) host.innerHTML = presetsHTML();
+            });
+
+        document.addEventListener("keydown", onKeydown, true);
+        document.body.appendChild(backdrop);
+        input?.focus();
     });
 }
 

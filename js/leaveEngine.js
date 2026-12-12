@@ -72,6 +72,7 @@ import { createLeaveMemoTask } from "./memos.js";
 import { showConfirm } from "./dialogs.js";
 import { getClockMarks } from "./clockMarks.js";
 import { suspendClockMarksForLeave } from "./leaveClockMarks.js";
+import { normalizeSpecialLeaveDetail, specialLeaveLabel } from "./specialLeave.js";
 
 /* =========================================
 HELPERS
@@ -238,7 +239,9 @@ async function confirmAndCancelScheduleConflicts(
     };
 }
 
-function absenceLabel(type) {
+function absenceLabel(type, absence = null) {
+    // El Permiso Especial se nombra por su detalle ("Permiso Maternal").
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (type === "training") return "Capacitaci\u00f3n";
     if (type === "professional_license") return "LM Profesional";
     if (type === "union_leave") return "Permiso Gremial";
@@ -1170,7 +1173,7 @@ const OVERWRITE_LABELS = {
  * @returns {{ legalKeys: Set, compKeys: Set, adminKeys: Set,
  *   entries: Array<{label: string, keys: string[]}> }}
  */
-export function planLeaveOverwrite(keys, startKey, { legal = {}, comp = {}, admin = {}, abs = {}, type = "" } = {}) {
+export function planLeaveOverwrite(keys, startKey, { legal = {}, comp = {}, admin = {}, abs = {}, type = "", detail = "" } = {}) {
     const licenseKeys = new Set(keys);
     const entries = [];
     const collect = (map, label) => {
@@ -1210,8 +1213,12 @@ export function planLeaveOverwrite(keys, startKey, { legal = {}, comp = {}, admi
 
     keys.forEach(key => {
         const current = abs[key] ? getAbsenceType(abs[key]) : "";
-        const replaced = current && current !== type
-            ? (esAusenciaInjustificada(abs[key]) ? "Ausencia injustificada" : absenceLabel(current))
+        // Un Permiso Especial con OTRO nombre tambien se reemplaza (y se avisa).
+        const otherSpecialLeave = current === "special_leave" &&
+            type === "special_leave" &&
+            specialLeaveLabel(abs[key]) !== normalizeSpecialLeaveDetail(detail);
+        const replaced = current && (current !== type || otherSpecialLeave)
+            ? (esAusenciaInjustificada(abs[key]) ? "Ausencia injustificada" : absenceLabel(current, abs[key]))
             : "";
 
         if (replaced && run?.label === replaced) {
@@ -1315,6 +1322,24 @@ export async function aplicarLicencia(
         return false;
     }
 
+    // Permiso Especial: sin nombre no se aplica (es lo que lo identifica en los
+    // reportes). Se guarda en cada dia del bloque.
+    const isSpecialLeave = type === "special_leave";
+    const specialDetail = isSpecialLeave
+        ? normalizeSpecialLeaveDetail(options.detail)
+        : "";
+
+    if (isSpecialLeave && !specialDetail) {
+        return false;
+    }
+
+    // Los que se aplican como licencia medica: retiran marcajes, anulan las
+    // coberturas que el ausente hacia y piden su documento.
+    const licenseLike =
+        type === "license" ||
+        type === "professional_license" ||
+        isSpecialLeave;
+
     // Antes de cualquier dialogo o mutacion: la licencia retira horarios y
     // marcajes antes de anular reemplazos; si la copia local de reemplazos no
     // se puede guardar, que no se toque nada (auditoria fase 0, P2-2).
@@ -1345,7 +1370,9 @@ export async function aplicarLicencia(
     }
 
     const profile = getCurrentProfile();
-    const label = absenceLabel(type);
+    const label = isSpecialLeave
+        ? specialDetail
+        : absenceLabel(type);
     // Lo que la licencia pisa, calculado ANTES de tocar nada: sobre los mapas
     // originales (al borrar un bloque, el siguiente dia pareceria empezar uno
     // nuevo) y para poder avisarlo.
@@ -1354,7 +1381,8 @@ export async function aplicarLicencia(
         comp,
         admin,
         abs,
-        type
+        type,
+        detail: specialDetail
     });
     const interactive = typeof window !== "undefined";
 
@@ -1418,7 +1446,7 @@ export async function aplicarLicencia(
         }
         // Respaldar antes de anular reemplazos: algunos tambien retiran sus
         // marcajes de capacitacion. Se conserva el contenido original completo.
-        if (type === "license" || type === "professional_license") {
+        if (licenseLike) {
             clearedClockMarkKeys = suspendClockMarksForLeave(profile, keys, applicationLogId);
         }
     };
@@ -1428,9 +1456,7 @@ export async function aplicarLicencia(
             keys,
             label,
             {
-                cancelReplacements:
-                    type === "license" ||
-                    type === "professional_license",
+                cancelReplacements: licenseLike,
                 confirmDialog: options.confirmConflicts || showConfirm,
                 beforeCancellation: prepareMutation
             }
@@ -1471,7 +1497,8 @@ export async function aplicarLicencia(
     keys.forEach(key => {
         abs[key] = {
             type,
-            previousType: getAbsenceType(abs[key]) || ""
+            previousType: getAbsenceType(abs[key]) || "",
+            ...(isSpecialLeave ? { detail: specialDetail } : {})
         };
         blocked[key] = true;
     });
@@ -1502,7 +1529,9 @@ export async function aplicarLicencia(
 
     const applicationLog = addAuditLog(
         AUDIT_CATEGORY.LEAVE_ABSENCE,
-        `Aplic\u00f3 ${label}`,
+        isSpecialLeave
+            ? `Aplic\u00f3 Permiso Especial (${specialDetail})`
+            : `Aplic\u00f3 ${label}`,
         `${profile}: ${total} d\u00eda(s) corridos desde ${formatKey(startKey)}.`,
         {
             profile,
@@ -1510,6 +1539,7 @@ export async function aplicarLicencia(
             keys,
             amount: total,
             type,
+            ...(isSpecialLeave ? { detail: specialDetail } : {}),
             clearedClockMarkKeys,
             auditEntryId: applicationLogId,
             clockMarkBackupId: applicationLogId,
@@ -1538,7 +1568,7 @@ export async function aplicarLicencia(
     // La licencia medica tambien pide su documento: aparece en Memorandum para
     // escanearla y adjuntarla. Su archivo es el mismo respaldo que se abre desde
     // la casilla (leaveAttachments, por el registro del LOG), no una copia.
-    if ((type === "license" || type === "professional_license") && applicationLog?.id) {
+    if (licenseLike && applicationLog?.id) {
         createLeaveMemoTask({
             profile,
             typeLabel: label,

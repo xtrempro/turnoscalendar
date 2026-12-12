@@ -1,5 +1,6 @@
 import { keyToDate } from "./dateUtils.js";
 import { getJSON } from "./persistence.js";
+import { normalizeSpecialLeaveDetail, specialLeaveDetail } from "./specialLeave.js";
 
 const LEAVE_LABELS = {
     admin: "P. Administrativo",
@@ -12,6 +13,7 @@ const LEAVE_LABELS = {
     union_leave: "Permiso Gremial",
     training: "Capacitaci\u00f3n",
     unpaid_leave: "Permiso sin Goce",
+    special_leave: "Permiso Especial",
     unjustified_absence: "Ausencia Injustificada"
 };
 
@@ -100,9 +102,9 @@ function activeDaysForYear({
     absences = {}
 }) {
     const days = new Map();
-    const add = (key, type, amount = 1) => {
+    const add = (key, type, amount = 1, detail = "") => {
         if (keyYear(key) !== Number(year) || !type) return;
-        days.set(key, { type, amount });
+        days.set(key, detail ? { type, amount, detail } : { type, amount });
     };
 
     Object.entries(adminDays || {}).forEach(([key, value]) => {
@@ -117,7 +119,7 @@ function activeDaysForYear({
         if (value) add(key, "comp");
     });
     Object.entries(absences || {}).forEach(([key, value]) => {
-        if (value) add(key, absenceType(value));
+        if (value) add(key, absenceType(value), 1, specialLeaveDetail(value));
     });
 
     return days;
@@ -141,14 +143,18 @@ function recordFromKeys({
     keys,
     amount = null,
     createdAt = "",
-    source = "stored"
+    source = "stored",
+    detail = ""
 }) {
     const sortedKeys = [...keys].sort(compareKeys);
 
     return {
         id,
         type,
-        label: LEAVE_LABELS[type] || "Ausencia",
+        // El Permiso Especial se muestra con su nombre ("Permiso Maternal").
+        label: (type === "special_leave" && detail) ||
+            LEAVE_LABELS[type] ||
+            "Ausencia",
         startKey: sortedKeys[0],
         endKey: sortedKeys[sortedKeys.length - 1],
         keys: sortedKeys,
@@ -170,11 +176,17 @@ function recordsFromLogs({ profileName, year, auditLogs, activeDays, consumed })
             const type = normalizeType(log?.meta?.type);
             if (!type) return null;
 
+            // Permiso Especial: solo los dias que siguen llevando SU nombre.
+            const logDetail = type === "special_leave"
+                ? normalizeSpecialLeaveDetail(log?.meta?.detail)
+                : "";
+
             const allLogKeys = logKeys(log);
             const originalKeys = allLogKeys
                 .filter(key => keyYear(key) === Number(year));
             const keys = originalKeys.filter(key =>
                 activeDays.get(key)?.type === type &&
+                (!logDetail || activeDays.get(key)?.detail === logDetail) &&
                 !consumed.has(key)
             );
 
@@ -197,16 +209,49 @@ function recordsFromLogs({ profileName, year, auditLogs, activeDays, consumed })
                     : null
             );
 
-            return recordFromKeys({
+            const record = {
                 id: String(log.id || `audit_${index}`),
                 type,
                 keys,
                 amount,
                 createdAt: String(log.createdAt || ""),
-                source: "audit"
-            });
+                source: "audit",
+                detail: activeDays.get(keys[0])?.detail || logDetail
+            };
+
+            // Si otro nombre le quito dias del medio, quedan tramos separados.
+            const runs = type === "special_leave" ? contiguousRuns(keys) : [keys];
+
+            if (runs.length === 1) return recordFromKeys(record);
+
+            return runs.map((run, part) => recordFromKeys({
+                ...record,
+                id: `${record.id}_${part}`,
+                keys: run,
+                amount: run.reduce(
+                    (total, key) => total + activeDays.get(key).amount,
+                    0
+                )
+            }));
         })
+        .flat()
         .filter(Boolean);
+}
+
+function contiguousRuns(keys) {
+    const runs = [];
+
+    [...keys].sort(compareKeys).forEach(key => {
+        const run = runs[runs.length - 1];
+
+        if (run && isNextDay(run[run.length - 1], key)) {
+            run.push(key);
+        } else {
+            runs.push([key]);
+        }
+    });
+
+    return runs;
 }
 
 function fallbackRecords(activeDays, consumed) {
@@ -222,13 +267,14 @@ function fallbackRecords(activeDays, consumed) {
         if (
             current &&
             current.type === day.type &&
+            (current.detail || "") === (day.detail || "") &&
             isNextDay(current.keys[current.keys.length - 1], key)
         ) {
             current.keys.push(key);
             return;
         }
 
-        groups.push({ type: day.type, keys: [key] });
+        groups.push({ type: day.type, detail: day.detail || "", keys: [key] });
     });
 
     return groups.map((group, index) => {
@@ -243,7 +289,8 @@ function fallbackRecords(activeDays, consumed) {
             id: `stored_${group.keys[0]}_${index}`,
             type: group.type,
             keys: group.keys,
-            amount
+            amount,
+            detail: group.detail
         });
     });
 }

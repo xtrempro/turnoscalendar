@@ -71,6 +71,7 @@ import {
 } from "./autoCoveragePlan.js";
 import { runCooperativeRange, yieldToMainThread } from "./mainThreadScheduler.js";
 import { measurePerformance } from "./performanceMonitor.js";
+import { specialLeaveLabel } from "./specialLeave.js";
 
 const APPLICANTS_KEY = "staffing_applicants";
 const STAFFING_WEEKLY_CACHE_VERSION = 1;
@@ -1293,7 +1294,8 @@ function absenceCacheKey(profileName, keyDay) {
     return `${profileName}::${keyDay}`;
 }
 
-function absenceLabelFromType(type) {
+function absenceLabelFromType(type, absence = null) {
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (type === "professional_license") return "LM Profesional";
     if (type === "union_leave") return "Permiso Gremial";
     if (type === "unpaid_leave") return "Permiso sin Goce";
@@ -1361,7 +1363,7 @@ function getProfileStaffingAbsence(profileName, keyDay, cache) {
         absence = {
             code: type,
             kind: "full",
-            label: absenceLabelFromType(type)
+            label: absenceLabelFromType(type, absences[keyDay])
         };
     }
 
@@ -1685,6 +1687,7 @@ const WEEKLY_LEAVE_ROWS = [
     { key: "half_morning", label: "1/2 ADM Ma\u00f1ana" },
     { key: "half_afternoon", label: "1/2 ADM Tarde" },
     { key: "unpaid_leave", label: "Permiso sin Goce" },
+    { key: "special_leave", label: "Permiso Especial" },
     { key: "unjustified_absence", label: "Ausencia injustificada" },
     { key: "hour_return", label: "Devoluci\u00f3n de Hora" }
 ];

@@ -28,7 +28,7 @@ const { listAcceptedLinks } = require("./linkedReplacementSearch");
 // REPLACEMENT_CONTRACT_LEAVE_TYPES en js/main.js). `legal` y `comp` viven en
 // sus propios mapas; el resto son ausencias con tipo.
 const LEAVE_MAP_TYPES = ["legal", "comp"];
-const ABSENCE_TYPES = ["license", "professional_license", "unpaid_leave"];
+const ABSENCE_TYPES = ["license", "professional_license", "unpaid_leave", "special_leave"];
 
 function cleanText(value, max = 160) {
   return String(value == null ? "" : value).trim().slice(0, max);

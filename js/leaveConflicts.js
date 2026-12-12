@@ -45,6 +45,7 @@ const TYPE_LABELS = {
     professional_license: "LM Profesional",
     union_leave: "Permiso Gremial",
     unpaid_leave: "Permiso sin Goce",
+    special_leave: "Permiso Especial",
     training: "Capacitación",
     unjustified_absence: "Ausencia Injustificada"
 };

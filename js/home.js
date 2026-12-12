@@ -295,6 +295,7 @@ const ABSENCE_CATS = [
     { key: "professional_license", label: "L.M. Profesional", tone: "info", icon: "file" },
     { key: "union_leave", label: "Permiso Gremial", tone: "good", icon: "palm" },
     { key: "unpaid_leave", label: "Permiso sin Goce", tone: "warn", icon: "file" },
+    { key: "special_leave", label: "Permiso Especial", tone: "good", icon: "palm" },
     { key: "unjustified_absence", label: "Ausencia Injustificada", tone: "crit", icon: "alertTri" }
 ];
 
@@ -327,6 +328,7 @@ function classifyAbsenceFrom(maps, keyDay) {
     if (type === "professional_license") return "professional_license";
     if (type === "union_leave") return "union_leave";
     if (type === "unpaid_leave") return "unpaid_leave";
+    if (type === "special_leave") return "special_leave";
     if (type === "unjustified_absence" || esAusenciaInjustificada(absence)) {
         return "unjustified_absence";
     }

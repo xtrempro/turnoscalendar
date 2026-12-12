@@ -59,6 +59,7 @@ export const NAMED_TURNO_COLORS = [
     { key: "professional_license", label: "LM Profesional", default: "#2563eb" },
     { key: "unpaid_leave", label: "Permiso sin Goce", default: "#6b7280" },
     { key: "hours_return", label: "Devolución de horas", default: "#14b8a6" },
+    { key: "special_leave", label: "Permiso Especial", default: "#9333ea" },
     { key: "unjustified_absence", label: "Ausencia injustificada", default: "#b91c1c" }
 ];
 

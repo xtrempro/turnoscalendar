@@ -63,6 +63,7 @@ import {
 } from "./shiftCoverage.js";
 import { getLeaveCancellationBarrier } from "./leaveCancellationBarrier.js";
 import { motiveToSave } from "./motives.js";
+import { specialLeaveLabel } from "./specialLeave.js";
 
 function formatNotificationDate(value) {
     const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1303,6 +1304,11 @@ export function getAbsenceLabelForProfileDate(profile, keyDay) {
 
     if (absenceType === "unpaid_leave") {
         return "Permiso sin Goce";
+    }
+
+    // Antes del "Ausencia Injustificada" de abajo, que toma cualquier otro tipo.
+    if (absenceType === "special_leave") {
+        return specialLeaveLabel(absences[keyDay]);
     }
 
     if (absenceType === "union_leave") {

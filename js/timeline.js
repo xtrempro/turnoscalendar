@@ -120,6 +120,7 @@ import {
     startPerformanceSpan
 } from "./performanceMonitor.js";
 import { ensureCanEditTarget } from "./workspacePermissions.js";
+import { specialLeaveLabel } from "./specialLeave.js";
 
 const timelineFilterState = {
     anchorProfile: "",
@@ -2298,6 +2299,7 @@ function getColor(nombre, key, maps = null, isExtra = false, realTurn = null){
     }
     if (absenceType === "union_leave") return "#dc2626"; // no configurable (rojo)
     if (absenceType === "unpaid_leave") return named.unpaid_leave || "#6b7280";
+    if (absenceType === "special_leave") return named.special_leave || "#9333ea";
     if (absenceType === "training") return named.training || "#0891b2";
     if (abs[key]) {
         return esAusenciaInjustificada(abs[key])
@@ -2340,7 +2342,8 @@ function leaveTypeForDay(keyDay, maps) {
         : getAbsenceType(absence);
 }
 
-function leaveLabelForType(type) {
+function leaveLabelForType(type, absence = null) {
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (type === "admin") return "P. Administrativo";
     if (type === "half_admin_morning") return "1/2 ADM Ma\u00f1ana";
     if (type === "half_admin_afternoon") return "1/2 ADM Tarde";
@@ -2388,7 +2391,7 @@ function leaveApplicationHoverTitle(profileName, keyDay, maps) {
         });
 
     return [
-        leaveLabelForType(type),
+        leaveLabelForType(type, maps?.absences?.[keyDay]),
         `Aplicado: ${info?.createdAtLabel || "Sin registro"}`,
         `Usuario: ${actorLabelText(info)}`
     ].join("\n");

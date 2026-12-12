@@ -55,7 +55,10 @@ export const REPLACEMENT_CONTRACT_LEAVE_TYPES = {
     comp: "F. Compensatorios",
     license: "Licencia Médica",
     professional_license: "LM Profesional",
-    unpaid_leave: "Permiso sin Goce"
+    unpaid_leave: "Permiso sin Goce",
+    // En las ausencias propias la opcion lleva el nombre del permiso
+    // ("Permiso Maternal"); esta etiqueta queda para las de otra unidad.
+    special_leave: "Permiso Especial"
 };
 
 // Con continuidad habil se agrupan los que se cuentan en dias habiles: un

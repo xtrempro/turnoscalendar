@@ -35,6 +35,7 @@ import {
     stopFirebaseAuditLogShardMonthWatch,
     watchFirebaseAuditLogShardMonth
 } from "./firebaseAuditLogShardReader.js";
+import { normalizeSpecialLeaveDetail, specialLeaveDetail } from "./specialLeave.js";
 
 const KEY = "auditLog";
 const MAX_LOGS = 1500;
@@ -428,6 +429,7 @@ function getLeaveUndoType(log) {
     if (action.includes("lm profesional")) return "professional_license";
     if (action.includes("permiso gremial")) return "union_leave";
     if (action.includes("permiso sin goce")) return "unpaid_leave";
+    if (action.includes("permiso especial")) return "special_leave";
     if (action.includes("ausencia injustificada")) {
         return "unjustified_absence";
     }
@@ -612,6 +614,7 @@ function logTypeCanUseMapSpan(type) {
         type === "license" ||
         type === "union_leave" ||
         type === "professional_license" ||
+        type === "special_leave" ||
         type === "unpaid_leave" ||
         type === "training" ||
         type === "unjustified_absence"
@@ -693,6 +696,15 @@ export function getLeaveApplicationInfo({
         .find(item =>
             sameProfileName(logProfileName(item), profile) &&
             getLeaveUndoType(item) === normalizedType &&
+            // El registro del Permiso Especial que lleva el nombre de ese dia.
+            (
+                !sourceMap ||
+                specialLeaveDetailMatches(
+                    normalizedType,
+                    item?.meta?.detail,
+                    sourceMap[keyDay]
+                )
+            ) &&
             leaveLogCoversKey(
                 item,
                 normalizedType,
@@ -1128,6 +1140,17 @@ function absenceTypeOf(value) {
     return String(value.type || value.previousType || "");
 }
 
+// Si el dia guardado es el mismo Permiso Especial que el del registro (mismo
+// nombre). Otros tipos, o un registro sin nombre (anterior al campo), no se
+// distinguen por nombre.
+function specialLeaveDetailMatches(type, logDetail, value) {
+    if (type !== "special_leave") return true;
+
+    const expected = normalizeSpecialLeaveDetail(logDetail);
+
+    return !expected || specialLeaveDetail(value) === expected;
+}
+
 function spanKeys(startKey, amount) {
     const keys = [];
     const days = Math.max(1, Math.round(Number(amount) || 1));
@@ -1146,7 +1169,8 @@ function removeAbsenceBlock(
     startKey,
     amount,
     type,
-    explicitKeys = []
+    explicitKeys = [],
+    detail = ""
 ) {
     const absences = getProfileMap("absences", profile);
     const removed = [];
@@ -1159,7 +1183,12 @@ function removeAbsenceBlock(
         );
 
     targetKeys.forEach(keyDay => {
-        if (absenceTypeOf(absences[keyDay]) === type) {
+        // Un Permiso Especial es SU nombre: anular "Permiso A" no borra los
+        // dias que despues se reemplazaron por "Permiso B".
+        if (
+            absenceTypeOf(absences[keyDay]) === type &&
+            specialLeaveDetailMatches(type, detail, absences[keyDay])
+        ) {
             delete absences[keyDay];
             removed.push(keyDay);
         }
@@ -1220,6 +1249,7 @@ async function undoLeaveAbsenceLog(log) {
         type === "license" ||
         type === "union_leave" ||
         type === "professional_license" ||
+        type === "special_leave" ||
         type === "unpaid_leave" ||
         type === "training" ||
         type === "unjustified_absence"
@@ -1229,7 +1259,8 @@ async function undoLeaveAbsenceLog(log) {
             startKey,
             amount,
             type,
-            explicitKeys
+            explicitKeys,
+            log?.meta?.detail
         );
     }
 
@@ -1239,7 +1270,11 @@ async function undoLeaveAbsenceLog(log) {
 
     markLeaveCancellation(profile, removedKeys, log.id);
 
-    if (type === "license" || type === "professional_license") {
+    if (
+        type === "license" ||
+        type === "professional_license" ||
+        type === "special_leave"
+    ) {
         restoreClockMarksForLeave(profile, removedKeys, log.meta?.clockMarkBackupId || log.id);
     }
 

@@ -323,7 +323,9 @@ function isMedicalAbsenceType(type) {
     return (
         type === "license" ||
         type === "union_leave" ||
-        type === "professional_license"
+        type === "professional_license" ||
+        // Permiso Especial: se aplica igual que una licencia medica.
+        type === "special_leave"
     );
 }
 
@@ -787,6 +789,8 @@ export function obtenerLabelDia(
             label = "PG";
         } else if (absenceType === "unpaid_leave") {
             label = "PSG";
+        } else if (absenceType === "special_leave") {
+            label = "PE";
         } else if (absenceType === "training") {
             label = "CAP";
         } else if (absenceType === "license") {
@@ -902,6 +906,8 @@ export function aplicarClasesEspeciales(
             div.classList.add("union-leave-day");
         } else if (absenceType === "unpaid_leave") {
             div.classList.add("unpaid-leave-day");
+        } else if (absenceType === "special_leave") {
+            div.classList.add("special-leave-day");
         } else if (absenceType === "training") {
             div.classList.add("training-day");
         } else if (absenceType === "license") {

@@ -118,6 +118,7 @@ import {
     classifyClockMarkSegment,
     findClockMarkEntry
 } from "./clockMarkUtils.js";
+import { specialLeaveLabel } from "./specialLeave.js";
 
 const UNBACKED_OVERTIME_DETAIL = "Horas sin respaldo registrado";
 const SHIFT_MOVE_REPORT_DETAIL = "Turno base modificado";
@@ -548,7 +549,9 @@ function getReportMaps(profileName) {
     };
 }
 
-function absenceTypeLabel(type) {
+function absenceTypeLabel(type, absence = null) {
+    // El Permiso Especial se muestra con su nombre ("Permiso Maternal").
+    if (type === "special_leave") return specialLeaveLabel(absence);
     if (type === "professional_license") return "LM Profesional";
     if (type === "union_leave") return "Permiso Gremial";
     if (type === "unpaid_leave") return "Permiso sin goce";
@@ -614,7 +617,7 @@ function dayAbsenceDetail(keyDay, maps) {
         const type = getAbsenceType(maps.absences[keyDay]);
 
         return {
-            label: absenceTypeLabel(type),
+            label: absenceTypeLabel(type, maps.absences[keyDay]),
             full: true,
             category: type,
             type
@@ -3133,7 +3136,8 @@ function permissionRowsAndAdjustments(
         } else if (
             (absence.type === "license" ||
                 absence.type === "union_leave" ||
-                absence.type === "professional_license") &&
+                absence.type === "professional_license" ||
+                absence.type === "special_leave") &&
             isBusiness
         ) {
             adjustments.medicalBusinessDays += 1;

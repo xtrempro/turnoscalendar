@@ -75,6 +75,7 @@ export const DOM = {
     licenseBtn: document.getElementById("licenseBtn"),
     professionalLicenseBtn: document.getElementById("professionalLicenseBtn"),
     unionLeaveBtn: document.getElementById("unionLeaveBtn"),
+    specialLeaveBtn: document.getElementById("specialLeaveBtn"),
     unpaidLeaveBtn: document.getElementById("unpaidLeaveBtn"),
     hoursReturnBtn: document.getElementById("hoursReturnBtn"),
     hoursReturnBtnLabel: document.getElementById("hoursReturnBtnLabel"),

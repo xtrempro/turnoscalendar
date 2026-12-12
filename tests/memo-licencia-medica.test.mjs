@@ -198,7 +198,12 @@ test("al aplicar la licencia se crea el memorandum con el id de su registro", as
     assert.match(leaveEngine, /const applicationLog = addAuditLog\(/);
     assert.match(
         leaveEngine,
-        /if \(\(type === "license" \|\| type === "professional_license"\) && applicationLog\?\.id\) \{[\s\S]{0,400}logId: applicationLog\.id/
+        /if \(licenseLike && applicationLog\?\.id\) \{[\s\S]{0,400}logId: applicationLog\.id/
+    );
+    // licenseLike = las dos licencias y el Permiso Especial (que se aplica igual).
+    assert.match(
+        leaveEngine,
+        /const licenseLike =\s*type === "license" \|\|\s*type === "professional_license" \|\|\s*isSpecialLeave;/
     );
     // addAuditLog tiene que devolver el registro para que haya id.
     assert.match(auditLog, /return entry;\n\}\n\nexport async function undoAuditLogEntry/);

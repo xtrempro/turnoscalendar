@@ -19,7 +19,7 @@ export function suspendClockMarksForLeave(profile, keys, logId) {
             cleared.push(key);
             backedUp = true;
         } else if (backups[key] &&
-            ["license", "professional_license"].includes(absences[key]?.type)) {
+            ["license", "professional_license", "special_leave"].includes(absences[key]?.type)) {
             // Una licencia que sustituye otra hereda su horario suspendido.
             backups[key].logIds = [...new Set([...backups[key].logIds, logId])];
             backedUp = true;
